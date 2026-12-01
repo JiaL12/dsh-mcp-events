@@ -16,7 +16,7 @@ function checkStateLocation(file, workspaces) {
   }
   const physical = resolve(realpathSync.native(parent), relative(parent, file));
   for (const workspace of workspaces) {
-    const path = relative(workspace, physical);
+    const path = relative(realpathSync.native(workspace), physical);
     if (!path || (!isAbsolute(path) && path !== '..' && !path.startsWith('..' + sep))) {
       throw new Error('Keep the state database outside authorized Session workspaces');
     }
