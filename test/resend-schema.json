@@ -1,0 +1,81 @@
+{
+  "inputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "from": {
+        "type": "string",
+        "minLength": 3,
+        "description": "Only emails from this sender address. Recommended: it narrows what wakes the agent (sender addresses can be forged, so don't rely on it alone)."
+      },
+      "to": {
+        "type": "string",
+        "minLength": 3,
+        "description": "Only emails sent to this address."
+      }
+    },
+    "additionalProperties": false
+  },
+  "payloadSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "emailId": {
+        "type": "string",
+        "description": "Resend email id; read the full email with Resend's own tools."
+      },
+      "from": {
+        "type": "string"
+      },
+      "fromAddress": {
+        "type": "string",
+        "description": "Sender address, lower-cased."
+      },
+      "to": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "toAddresses": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Recipient addresses, lower-cased."
+      },
+      "cc": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "subject": {
+        "type": "string"
+      },
+      "messageId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "attachmentCount": {
+        "type": "integer",
+        "minimum": -9007199254740991,
+        "maximum": 9007199254740991
+      }
+    },
+    "required": [
+      "emailId",
+      "from",
+      "fromAddress",
+      "to",
+      "toAddresses",
+      "cc",
+      "subject",
+      "messageId",
+      "attachmentCount"
+    ],
+    "additionalProperties": false
+  }
+}

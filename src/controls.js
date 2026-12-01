@@ -10,6 +10,7 @@ class Controls {
   validateConnection(connection) {return this.service.validateConnection(connection);}
   pause(id) {return this.service.cancel(id);}
   resume(id) {return this.service.resume(id);}
+  describe(id) {return this.service.describe(id);}
   discover(id) {return this.service.discover(id);}
 }
 

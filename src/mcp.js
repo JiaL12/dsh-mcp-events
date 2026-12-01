@@ -92,7 +92,7 @@ export function eventsClient(endpoint, options = {}) {
     const id = ++serial;
     const metadata = {
       'io.modelcontextprotocol/protocolVersion': protocol,
-      'io.modelcontextprotocol/clientInfo': {name: 'dsh-mcp-events', version: '0.3.0-dev.9'},
+      'io.modelcontextprotocol/clientInfo': {name: 'dsh-mcp-events', version: '0.4.0-dev.2'},
       'io.modelcontextprotocol/clientCapabilities': {extensions: {[extension]: {}}},
     };
     const deadline = AbortSignal.timeout(requestTimeout);
@@ -142,9 +142,10 @@ export function eventsClient(endpoint, options = {}) {
         if (result.resultType !== 'complete' || !Array.isArray(result.events)) throw new McpError('INVALID_EVENT_CATALOG');
         for (const event of result.events) {
           if (!record(event) || typeof event.name !== 'string' || !event.name.length || event.name.length > 256 || !Array.isArray(event.delivery)) throw new McpError('INVALID_EVENT_DESCRIPTOR');
+          if(catalog.size>=256) throw new McpError('CATALOG_SIZE_LIMIT');
           if (catalog.has(event.name)) throw new McpError('DUPLICATE_EVENT_DESCRIPTOR');
           try {
-            catalog.set(event.name, {name: event.name, delivery: event.delivery, routing: routingParameters(event.inputSchema)});
+            catalog.set(event.name, {name: event.name, delivery: event.delivery,inputSchema:event.inputSchema,payloadSchema:event.payloadSchema, routing: routingParameters(event.inputSchema)});
           } catch (error) {
             rejected(error instanceof McpError ? error.code : 'INVALID_EVENT_SCHEMA');
           }

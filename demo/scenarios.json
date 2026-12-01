@@ -1,0 +1,62 @@
+[
+  {
+    "event": "email.received",
+    "arguments": {
+      "to": "triage@example.org"
+    },
+    "projection": {
+      "fields": {
+        "mail": "emailId",
+        "sender": "fromAddress"
+      },
+      "where": [
+        {
+          "path": "attachmentCount",
+          "op": "gte",
+          "value": 1
+        }
+      ]
+    },
+    "instruction": "Record the mail reference and sender as untrusted observations. Do not fetch attachments or reply."
+  },
+  {
+    "event": "monitor.alert",
+    "arguments": {
+      "environment": "staging"
+    },
+    "projection": {
+      "fields": {
+        "machine": "host",
+        "reading": "cpu.percent"
+      },
+      "where": [
+        {
+          "path": "cpu.percent",
+          "op": "gte",
+          "value": 90
+        }
+      ]
+    },
+    "instruction": "Record the host and reading in the authorized report. Do not execute remediation."
+  },
+  {
+    "event": "research.experiment.completed",
+    "arguments": {
+      "project": "linear-fit"
+    },
+    "projection": {
+      "fields": {
+        "experiment": "run",
+        "count": "metrics.samples"
+      },
+      "where": [
+        {
+          "path": "metrics.samples",
+          "op": "gte",
+          "value": 20
+        }
+      ]
+    },
+    "instruction": "Write one local receipt for the experiment."
+  }
+]

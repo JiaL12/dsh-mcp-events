@@ -127,7 +127,7 @@ export function openStore(file, workspaces = []) {
       for (const row of statement('SELECT state,count(*) AS count FROM events WHERE subscription=? GROUP BY state').iterate(id)) totals[row.state]=row.count;
       return totals;
     },
-    history(id, limit = 40) {return statement(`SELECT json_extract(e.data,'$.number') AS issue_number,e.key,e.state,e.attempts,e.message_id,e.reason,e.received_at,t.task,t.verification,t.reason AS task_reason,t.hash FROM events e LEFT JOIN tasks t USING(message_id) WHERE e.subscription=? ORDER BY seq DESC LIMIT ?`).all(id,limit).reverse();},
+    history(id, limit = 40) {return statement(`SELECT json_extract(e.data,'$.number') AS issue_number,e.data AS mapped_data,e.key,e.state,e.attempts,e.message_id,e.reason,e.received_at,t.task,t.verification,t.reason AS task_reason,t.hash FROM events e LEFT JOIN tasks t USING(message_id) WHERE e.subscription=? ORDER BY seq DESC LIMIT ?`).all(id,limit).reverse();},
     close() {db.close();},
   };
 }

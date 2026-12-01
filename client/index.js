@@ -5,18 +5,113 @@ const identifier = codec('Identifier',value=>{
   if (typeof value !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(value)) throw Error('Invalid identifier');
   return value;
 });
-const descriptors = ['snapshot','pause','resume','discover','validateRoute','validateConnection'].map(method=>({
+const descriptors = ['snapshot','pause','resume','discover','describe','validateRoute','validateConnection'].map(method=>({
   id:'dsh-mcp-events#mcpEventsControl/'+method, service:'mcpEventsControl',namespace:'mcpEventsControl',method,
   invocation:{kind:'direct'},result:codec('Result',value=>value),
   parameters:method==='snapshot'?[]:[{name:'id',wire:'id',source:'json',codec:method.startsWith('validate')?codec('Draft',v=>{if(!v || typeof v!=='object' || Array.isArray(v) || JSON.stringify(v).length>16000)throw Error('Invalid draft');return v;}):identifier}],
 }));
 
 
+const repositoryName = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
+
+function issuePolicy(value, args) {
+  if (!value || typeof value.repository !== 'string' || !repositoryName.test(value.repository)) throw new Error('Issue route requires one exact owner/repo');
+  const repository = value.repository.toLowerCase();
+  if (args.repository?.toLowerCase?.() !== repository || args.actions?.length !== 1 || args.actions[0] !== 'opened') throw new Error('Poll filter must match the authorized repo and opened action');
+  const labels = value.labels ?? [];
+  if (!Array.isArray(labels) || labels.length > 30 || labels.some(label => typeof label !== 'string' || !/^[a-z0-9-]{1,32}$/.test(label))) throw new Error('Issue labels must be an explicit list of simple slugs');
+  return {repository, labels:[...new Set(labels)].sort()};
+}
+
+function projectIssue(payload, policy) {
+  if (!payload || payload.event !== 'issues' || payload.action !== 'opened' || payload.repository !== policy.repository || !Number.isSafeInteger(payload.number) || payload.number < 1) return null;
+  return {repository:policy.repository, action:'opened', number:payload.number,
+    labels:policy.labels.filter(label => Array.isArray(payload.labels) && payload.labels.includes(label))};
+}
+
+
+
+
+// Called with a local policy; the occurrence supplies data only.
+function selectedData(route,descriptor,data) {
+  const issue = route.issue && projectIssue(data,route.issue);
+  if (route.issue && !issue) return {rejection:'issue-policy'};
+  if (route.projection) return project(descriptor.payloadSchema,route.projection,data);
+  return {data:issue??{}};
+}
+
+
+// Shared by the Poll worker and the native preview. A schema never grants field access.
+const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+const scalar = v => ['string','boolean','number'].includes(typeof v) && (typeof v!=='number'||Number.isFinite(v));
+const keyOK = k => typeof k==='string' && /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/.test(k) && !Object.hasOwn(Object.prototype,k) && k!=='prototype';
+const types=['object','array','string','integer','number','boolean','null'];
+const keywords=new Set(['type','properties','required','additionalProperties','items','enum','const','minimum','maximum','minLength','maxLength','minItems','maxItems','title','description','examples','default','$schema','x-mcp-header','$comment','format','readOnly','writeOnly','deprecated']);
+function primaryType(s){
+  if(!Array.isArray(s.type))return s.type;
+  return s.type.length===2 && s.type.includes('null') ? s.type.find(x=>x!=='null') : undefined;
+}
+function inspectSchema(root) {
+  let count=0;
+  function visit(s,depth) {
+    if(!object(s)||depth>8||++count>160||!types.includes(primaryType(s))||Object.keys(s).some(k=>!keywords.has(k))) throw Error('unsupported-schema');
+    if(s.enum && (!Array.isArray(s.enum)||s.enum.length>100||s.enum.some(v=>!scalar(v)&&v!==null)))throw Error('unsupported-enum');
+    if(Object.hasOwn(s,'const')&&!scalar(s.const)&&s.const!==null)throw Error('unsupported-const');
+    if(s.required!==undefined&&(!Array.isArray(s.required)||s.required.some(k=>!keyOK(k))))throw Error('invalid-required');
+    if(s.additionalProperties!==undefined&&typeof s.additionalProperties!=='boolean')throw Error('unsupported-additional-properties');
+    for(const k of ['minimum','maximum','minItems','maxItems','minLength','maxLength'])if(k in s&&(!Number.isFinite(s[k])||(!['minimum','maximum'].includes(k)&&(!Number.isSafeInteger(s[k])||s[k]<0))))throw Error('invalid-bound');
+    if(s.properties!==undefined&&!object(s.properties))throw Error('invalid-properties');
+    for(const [k,v] of Object.entries(s.properties??{})){if(!keyOK(k))throw Error('unsupported-property');visit(v,depth+1);}
+    if(primaryType(s)==='array')visit(s.items,depth+1);
+  }
+  visit(root,0);
+}
+function matchesSchema(s,v) {
+  if(s.enum&&!s.enum.includes(v)||Object.hasOwn(s,'const')&&v!==s.const)return false;
+  if(v===null && Array.isArray(s.type)&&s.type.includes('null'))return true;
+  switch(primaryType(s)){
+    case 'object': return object(v)&&(s.required??[]).every(k=>Object.hasOwn(v,k))&&Object.entries(v).every(([k,x])=>keyOK(k)&&(Object.hasOwn(s.properties??{},k)?matchesSchema(s.properties[k],x):s.additionalProperties!==false));
+    case 'array': return Array.isArray(v)&&v.length<=(s.maxItems??Infinity)&&v.length>=(s.minItems??0)&&v.every(x=>matchesSchema(s.items,x));
+    case 'string': return typeof v==='string'&&[...v].length>=(s.minLength??0)&&[...v].length<=(s.maxLength??Infinity);
+    case 'integer': case 'number': return Number.isFinite(v)&&(primaryType(s)!=='integer'||Number.isSafeInteger(v))&&v>=(s.minimum??-Infinity)&&v<=(s.maximum??Infinity);
+    case 'null': return v===null;
+    default:return primaryType(s)==='boolean'&&typeof v==='boolean';
+  }
+}
+function leaves(s,prefix=''){
+  return Object.entries(s.properties??{}).flatMap(([key,field])=>{
+    const path=prefix?prefix+'.'+key:key;
+    return primaryType(field)==='object'?leaves(field,path):[{path,type:primaryType(field),field}];
+  });
+}
+function projectionPolicy(p){
+  if(!object(p)||!object(p.fields)||Object.keys(p.fields).length>24||!Array.isArray(p.where??[])||(p.where??[]).length>12)throw Error('invalid-projection');
+  const pathOK=x=>typeof x==='string'&&x.split('.').length<=8&&x.split('.').every(keyOK);
+  for(const [alias,path] of Object.entries(p.fields))if(!keyOK(alias)||!pathOK(path))throw Error('invalid-field');
+  for(const c of p.where??[])if(!object(c)||!pathOK(c.path)||!['eq','gte','lte'].includes(c.op)||!scalar(c.value)||typeof c.value==='string'&&c.value.length>512)throw Error('invalid-filter');
+  return {fields:{...p.fields},where:(p.where??[]).map(({path,op,value})=>({path,op,value}))};
+}
+function bindPolicy(s,p){
+  inspectSchema(s);
+  const fields=new Map(leaves(s).map(x=>[x.path,x]));
+  for(const path of Object.values(p.fields))if(!fields.has(path)||!['integer','number','boolean','string'].includes(fields.get(path).type))throw Error('unknown-or-nonscalar-field');
+  for(const c of p.where){const field=fields.get(c.path);if(!field||!matchesSchema(field.field,c.value)||(c.op!=='eq'&&!['integer','number'].includes(field.type)))throw Error('filter-type-mismatch');}
+}
+function project(s,p,data){
+  if(!matchesSchema(s,data))return {rejection:'invalid-payload'};
+  const get=path=>path.split('.').reduce((v,k)=>object(v)&&Object.hasOwn(v,k)?v[k]:undefined,data);
+  for(const c of p.where){const v=get(c.path);if(v==null||!(c.op==='eq'?v===c.value:c.op==='gte'?v>=c.value:v<=c.value))return {rejection:'filtered'};}
+  const fields={};
+  for(const [alias,path] of Object.entries(p.fields)){const v=get(path);if(v===undefined)continue;if(v===null){fields[alias]=null;continue;}if(!scalar(v)||typeof v==='string'&&(v.length>1024||/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(v)))return {rejection:'unsafe-field'};fields[alias]=v;}
+  return JSON.stringify(fields).length<=8192?{data:fields}:{rejection:'projection-too-large'};
+}
+
+
 const React = require('react');
 const h = React.createElement;
 const {useState,useEffect} = React;
 const words = {
-  summary:['Discover external events and route them to a Session.','发现外部事件并投递至指定会话。'],
+  customMapping:['Choose mapped fields','自选映射字段'],mapping:['Fields for the Agent','传给 Agent 的字段'],sample:['Sample event data (JSON)','样本事件数据（JSON）'],preview:['Preview selected data','预览投递数据'],condition:['Filter field','过滤字段'],operand:['Comparison value (JSON)','比较值（JSON）'],alias:['Output name','映射名称'],arguments:['Subscription parameters','订阅参数'],summary:['Discover external events and route them to a Session.','发现外部事件并投递至指定会话。'],
   identity:['Event','事件'],subscriptions:['Subscriptions','订阅'],connections:['Connections','连接'],history:['Event history','事件历史'],
   add:['Add subscription','新增订阅'],connection:['Connection','连接'],saveConnection:['Save connection','保存连接'],
   discover:['Discover events','发现事件'],endpoint:['Endpoint URL','服务地址'],credential:['Bearer credential name (optional)','Bearer 凭证名称（可选）'],
@@ -91,7 +186,47 @@ function Page({form,t,api}) {
   const selected=rows.find(r=>r.id===picked)??rows[0];
   const cid=draft.connection??connections[0]?.id??'';
   const resetCatalog=id=>{edit({...draft,connection:id,event:''});setCatalog(null);};
-  async function discovery(){if(!cid)throw Error(t('noSource'));const names=await api.discover(cid);setCatalog(names);edit({...draft,connection:cid,event:names.includes(draft.event)?draft.event:(names[0]??'')});if(!names.length)tell(t('noEvents'));}
+  async function discovery(){if(!cid)throw Error(t('noSource'));const entries=await api.describe(cid);setCatalog(entries);edit({...draft,connection:cid,event:entries[0]?.name??'',fields:{},params:{},cond:'',sample:''});if(!entries.length)tell(t('noEvents'));}
+  const schema=catalog?.find(e=>e.name===draft.event);
+  const generic=schema && (draft.event!=='github.issues'||draft.customMapping);
+  const outputs=generic&&!schema.unsupported?leaves(schema.payloadSchema).filter(f=>!['array','null'].includes(f.type)):[];
+  function policy(){
+    const fields=Object.fromEntries(Object.entries(draft.fields??{}).map(([path,alias])=>[alias,path]));
+    if(Object.keys(fields).length!==Object.keys(draft.fields??{}).length)throw Error('Duplicate output name');
+    return projectionPolicy({fields,where:draft.cond?[{path:draft.cond,op:draft.op??'eq',value:JSON.parse(draft.operand)}]:[]});
+  }
+  function parameters(){
+    const args={};
+    for(const {path,type} of leaves(schema.inputSchema)){
+      const raw=draft.params?.[path];if(raw===undefined||raw==='')continue;
+      const keys=path.split('.');let parent=args;for(const k of keys.slice(0,-1))parent=parent[k]??={};
+      parent[keys.at(-1)]=type==='string'?raw:JSON.parse(raw);
+    }
+    if(!matchesSchema(schema.inputSchema,args))throw Error('invalid-arguments');return args;
+  }
+  const update=patch=>change(()=>edit({...draft,...patch}));
+  function genericForm(){
+    if(!generic)return null;
+    if(schema.unsupported)return h('p',{role:'alert'},schema.unsupported);
+    return h('div',null,draft.event!=='github.issues'?h('h4',null,t('arguments')):null,
+      ...(draft.event==='github.issues'?[]:leaves(schema.inputSchema)).map(({path,type,field})=>h('label',{key:path},path+' · '+type,
+        h('input',{value:draft.params?.[path]??'',placeholder:field.enum?.join(' | '),onChange:e=>update({params:{...draft.params,[path]:e.target.value}})}))),
+      h('h4',null,t('mapping')),...outputs.map(({path})=>h('div',{key:path,className:'actions'},
+        h('label',{className:'check'},h('input',{type:'checkbox',checked:Object.hasOwn(draft.fields??{},path),onChange:e=>{const next={...draft.fields};if(e.target.checked)next[path]=path.split('.').join('_');else delete next[path];update({fields:next});}}),path),
+        Object.hasOwn(draft.fields??{},path)?h('input',{'aria-label':t('alias'),value:draft.fields[path],onChange:e=>update({fields:{...draft.fields,[path]:e.target.value}})}):null)),
+      h('label',null,t('condition'),h('select',{value:draft.cond??'',onChange:e=>update({cond:e.target.value})},h('option',{value:''},'—'),...outputs.map(f=>h('option',{key:f.path},f.path)))),
+      draft.cond?h('div',{className:'actions'},h('select',{value:draft.op??'eq',onChange:e=>update({op:e.target.value})},...['eq','gte','lte'].map(k=>h('option',{key:k},k))),field('operand','operand',draft,edit)):null,
+      previewForm());
+  }
+  function previewForm(){
+    const preview=()=>{
+      const rule={};
+      if(draft.event==='github.issues')rule.issue=issuePolicy({repository:draft.project},{repository:draft.project,actions:['opened']});
+      if(generic){rule.projection=policy();bindPolicy(schema.payloadSchema,rule.projection);}
+      tell(JSON.stringify(selectedData(rule,schema,JSON.parse(draft.sample))));
+    };
+    return h('div',null,field('sample','sample',draft,edit),button('preview',()=>act(preview)));
+  }
   async function addRoute(){
     const route={id:draft.id,connection:cid,event:draft.event,workspace:draft.workspace,sessionId:draft.session,
       sandboxMode:draft.mode??'read-only',wake:!!draft.wake,createSession:!!draft.create};
@@ -99,6 +234,7 @@ function Page({form,t,api}) {
     if(routes.some(r=>r.id===route.id))throw Error('Duplicate subscription ID');
     if(route.wake)route.instruction=draft.template;
     if(draft.event==='github.issues'&&draft.project){route.arguments={repository:draft.project,actions:['opened']};route.issue={repository:draft.project};}
+    if(generic){if(schema.unsupported)throw Error(schema.unsupported);if(!route.issue)route.arguments=parameters();route.projection=policy();bindPolicy(schema.payloadSchema,route.projection);}
     else if(draft.filter)route.arguments=JSON.parse(draft.filter);
     if(draft.filename)route.verify={file:draft.filename,contains:draft.contains};
     await api.validateRoute(route);
@@ -111,7 +247,7 @@ function Page({form,t,api}) {
         button(['blocked','cancelled'].includes(row.status)?'resume':'pause',()=>act(async()=>{const ok=await api[['blocked','cancelled'].includes(row.status)?'resume':'pause'](row.id);if(!ok)throw Error(t('stale'));}))))),
     h('section',null,h('h4',null,t('history'),selected?' · '+selected.id:''),selected?.recent?.length?h('div',{className:'scroll'},h('table',null,
       h('thead',null,h('tr',null,...['received','identity','delivery','task','result','reason'].map(k=>h('th',{key:k},t(k))))),
-      h('tbody',null,...[...selected.recent].reverse().map(row=>h('tr',{key:row.key},h('td',{title:row.key},new Date(row.received_at).toLocaleString()),h('td',{title:row.key},row.issue_number?'#'+row.issue_number:row.key.slice(0,10)),
+      h('tbody',null,...[...selected.recent].reverse().map(row=>h('tr',{key:row.key},h('td',{title:row.key},new Date(row.received_at).toLocaleString()),h('td',{title:row.key},h('details',null,h('summary',null,row.issue_number?'#'+row.issue_number:row.key.slice(0,10)),h('pre',null,JSON.stringify(JSON.parse(row.mapped_data??'{}'),null,2)))),
         h('td',null,label(row.reason==='observe-only'?'observe-only':row.reason==='handoff-unconfirmed'?'unknown':row.state)),h('td',null,label(row.task)),h('td',{title:row.hash??''},label(row.verification)),h('td',null,label(row.reason??row.task_reason))))))):h('p',{className:'muted'},t('noHistory'))),
     h('details',{className:'editor'},h('summary',null,t('sourceSetup')),
       ...connections.map(c=>h('div',{key:c.id},h('strong',null,c.id),' · ',h('code',null,c.endpoint))),
@@ -123,14 +259,14 @@ function Page({form,t,api}) {
     h('details',{className:'editor'},h('summary',null,t('newConfig')),
       h('div',{className:'actions'},h('label',null,t('connection'),h('select',{value:cid,onChange:e=>change(()=>resetCatalog(e.target.value))},
         ...connections.map(c=>h('option',{key:c.id,value:c.id},c.id)))),button('discover',()=>act(discovery),!cid||!api)),
-      h('div',{className:'fields'},h('label',null,t('event'),h('select',{value:draft.event??'',onChange:e=>change(()=>edit({...draft,event:e.target.value}))},
-        h('option',{value:''},t('select')),...(catalog??[]).map(n=>h('option',{key:n,value:n},n)))),
+      h('div',{className:'fields'},h('label',null,t('event'),h('select',{value:draft.event??'',onChange:e=>change(()=>edit({...draft,event:e.target.value,fields:{},params:{},cond:'',sample:''}))},
+        h('option',{value:''},t('select')),...(catalog??[]).map(n=>h('option',{key:n.name,value:n.name},n.name)))),
         field('id','id',draft,edit),field('workspace','workspace',draft,edit),field('session','session',draft,edit),
-        draft.event==='github.issues'?field('project','project',draft,edit):field('filter','filter',draft,edit),
+        draft.event==='github.issues'?field('project','project',draft,edit):null,
         h('label',null,t('mode'),h('select',{value:draft.mode??'read-only',onChange:e=>change(()=>edit({...draft,mode:e.target.value}))},...['read-only','workspace-write'].map(m=>h('option',{key:m},m)))),
         check('wake'),check('create'),draft.wake?field('template','template',draft,edit):null,
         field('filename','filename',draft,edit),draft.filename?field('contains','contains',draft,edit):null),
-      h('div',{className:'actions'},button('save',()=>act(addRoute),!ready||!api||!draft.event),
+      draft.event==='github.issues'?check('customMapping'):null,genericForm(),draft.event==='github.issues'&&!generic?previewForm():null,h('div',{className:'actions'},button('save',()=>act(addRoute),!ready||!api||!draft.event),
         selected && (remove===selected.id?button('confirm',()=>act(async()=>{await save('subscriptions',routes.filter(r=>r.id!==selected.id));setRemove('');}),!ready):button('remove',()=>setRemove(selected.id),!ready)),
         remove?button('cancel',()=>setRemove('')):null)),
     h('div',{className:'notice',role:'status'},busy?t('working'):notice||error||(!ready?t('stale'):'')));

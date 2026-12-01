@@ -7,7 +7,9 @@ import {isAbsolute,join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {eventEndpoint, eventsClient, McpError} from './mcp.js';
 import {openStore} from './state.js';
-import {issuePolicy,projectIssue} from './issue.js';
+import {inspectSchema,matchesSchema,projectionPolicy,bindPolicy} from './projection.js';
+import {selectedData} from './event-data.js';
+import {issuePolicy} from './issue.js';
 
 export const name = 'dsh-mcp-events';
 export const inject = ['agents', 'sessions', 'sandboxPolicy'];
@@ -47,11 +49,13 @@ function validatedRoutes(config, connections) {
     if (source.bearerRef !== undefined && (typeof source.bearerRef !== 'string' || !/^[A-Z][A-Z0-9_]{0,95}$/.test(source.bearerRef))) throw new Error('Invalid bearer credential reference');
     if (route.event === 'github.issues' && route.wake && !route.issue) throw new Error('A GitHub Issue wake requires a repository policy');
     const issue = route.issue === undefined ? undefined : issuePolicy(route.issue,args);
+    const projection = route.projection===undefined?undefined:projectionPolicy(route.projection);
+    if (issue && route.event!=='github.issues') throw Error('Issue policy requires github.issues');
     ids.add(route.id);
     return {
       id: route.id, endpoint: eventEndpoint(source.endpoint), event: route.event,
       sessionId: route.sessionId, workspace: localDirectory(route.workspace), sandboxMode: route.sandboxMode,
-      wake: route.wake, instruction: route.instruction, args: structuredClone(args), issue, bearerRef:source.bearerRef,
+      wake: route.wake, instruction: route.instruction, args: structuredClone(args), ...(projection?{projection}:{}), issue, bearerRef:source.bearerRef,
       ...(route.createSession ? {createSession:true} : {}), ...(verify ? {verify} : {}),
       maxWakes: route.maxWakes === undefined ? undefined : boundedInteger(route.maxWakes, 'maxWakes', 1, 100),
       minimumWakeIntervalMs: boundedInteger(route.minimumWakeIntervalMs ?? 30_000, 'minimumWakeIntervalMs', 1000, 86_400_000),
@@ -291,14 +295,20 @@ export function start(ctx, config, options = {}) {
             const catalog = await client.discover(signal,code => note(state,'catalog-descriptor-rejected',{code}));
             state.catalog = [...catalog.keys()];
             descriptor = catalog.get(route.event);
+            if (descriptor && route.projection) {
+              try {
+                inspectSchema(descriptor.inputSchema);bindPolicy(descriptor.payloadSchema,route.projection);
+                if(!matchesSchema(descriptor.inputSchema,route.args))throw Error('invalid-arguments');
+              }catch(error){state.status='blocked';throw new McpError('SCHEMA_POLICY_'+error.message);}
+            }
             if (!descriptor?.delivery.includes('poll')) throw new McpError('POLL_EVENT_UNAVAILABLE');
           }
           const cursor = store.subscription(route.id).cursor;
           const result = await client.poll(descriptor,route.args,cursor,signal);
           signal.throwIfAborted();
           const batch = result.events.map(event => {
-            const data = route.issue ? projectIssue(event.data,route.issue) : {};
-            return {key:digest(event.eventId),data,rejection:!data ? 'issue-policy' : !route.wake ? 'observe-only' : undefined};
+            const projected=selectedData(route,descriptor,event.data);
+            return {key:digest(event.eventId),...projected,rejection:projected.rejection??(!route.wake?'observe-only':undefined)};
           });
           const resultState = store.accept(route.id,cursor,result.cursor,batch,result.truncated);
           state.polls++;
@@ -313,7 +323,7 @@ export function start(ctx, config, options = {}) {
           const code=errorCode(error);
           state.pollError=code;
           note(state,'poll-error',{code});
-          if (['HTTP_401','HTTP_403',-32024,-32601,-32602,-32023,-32026,'EVENTS_NOT_ADVERTISED','POLL_EVENT_UNAVAILABLE','INVALID_HEADER_ARGUMENT','MISSING_OR_INVALID_BEARER'].includes(code)) {
+          if (state.status==='blocked' || ['HTTP_401','HTTP_403',-32024,-32601,-32602,-32023,-32026,'EVENTS_NOT_ADVERTISED','POLL_EVENT_UNAVAILABLE','INVALID_HEADER_ARGUMENT','MISSING_OR_INVALID_BEARER'].includes(code)) {
             state.status='blocked';
           } else {
             descriptor=undefined;
@@ -373,12 +383,18 @@ export function start(ctx, config, options = {}) {
     return true;
   }
 
-  async function discover(id) {
+  async function describe(id) {
     const source = connections.get(id);
     if (!source || disposeTask) throw new Error('Unknown or inactive connection');
     const token = source.bearerRef ? async () => (await ctx.get('credentials')?.resolve(source.bearerRef))?.value ?? process.env[source.bearerRef] : undefined;
     const catalog = await eventsClient(source.endpoint,{...options,token}).discover(discoveryAbort.signal);
-    return [...catalog.values()].filter(item=>item.delivery.includes('poll')).map(item=>item.name);
+    return [...catalog.values()].filter(item=>item.delivery.includes('poll')).map(({name,inputSchema,payloadSchema})=>{
+      let unsupported;
+      try{inspectSchema(inputSchema);inspectSchema(payloadSchema);}catch(error){unsupported=error.message;}
+      return unsupported?{name,unsupported}:{name,inputSchema,payloadSchema};
+    });
+  }
+  async function discover(id){return (await describe(id)).map(item=>item.name);
   }
   function validateRoute(route) {
     const all=validatedRoutes({subscriptions:[...config.subscriptions,route]},connections);
@@ -387,7 +403,7 @@ export function start(ctx, config, options = {}) {
     try {candidate.check(last); } finally {if(!store)candidate.close();}
     return true;
   }
-  return Object.freeze({status,cancel,resume,discover,validateRoute,validateConnection,dispose() {
+  return Object.freeze({status,cancel,resume,discover,describe,validateRoute,validateConnection,dispose() {
     return disposeTask ??= (async () => {
       discoveryAbort.abort();
       for (const state of active.values()) state.abort?.abort();
