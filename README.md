@@ -1,14 +1,14 @@
 # dsh-mcp-events
 
-An opt-in Cordis plugin for DeepSeek Harness. A matching external event can wake one pre-authorized Session. The SQLite queue survives process restarts. Tested host: Windows Desktop DSH **0.2.2-rc.5**, Node 24. Transport: Streamable HTTP Poll, MCP **2026-07-28** and the beta Events extension. **v0.2.1 Developer Preview**. [简体中文](README.zh-CN.md)
+V0.3 local developer preview for Desktop 0.2.2-rc.5. Open Plugins → dsh-mcp-events → Included components → dsh-mcp-events. Save a connection and credential reference, discover Poll events, then choose a Session, workspace and sandbox. Subscriptions start in observation mode unless you explicitly authorize a wake and its task. You can authorize creation of a missing Session. Pause preserves the cursor and queued work. History tracks delivery, the native turn outcome and an optional changed-file/required-text check separately.
 
 ## From a GitHub Issue to a local diagnosis
 
 A maintainer can authorize one Session to investigate new Issues in a test repository. When a reporter says an empty title crashes a form, the Session can read that Issue and write a local report separating the observation, likely cause and a proposed regression test.
 
-In the release-candidate trial, a real GitHub Issue reached DSH on the first delivery. The isolated host lacked its model credential. After configuring it, we requested redelivery of the same event from GitHub. In the final run, DeepSeek Flash called the host’s scoped Issue reader and report writer. Three model requests succeeded. The report included a reference available only in the Issue body. That run took 12.5 seconds from Poll receipt to report verification. The diagnostic tools are supplied by the host. [Live acceptance procedure](docs/LIVE.md) · [Local demo](docs/DEMO.md)
+V0.3 was tested by requesting a real GitHub redelivery of the opened event for a test Issue. DeepSeek Flash made three successful model requests, used the host’s scoped Issue reader and report writer, and wrote a diagnosis containing the incident reference from the Issue body. The native turn completed. Independent file hashing matched the plugin’s verifier. A separate Desktop run used the same delivery to create a Session and, after a cold restart, restored its exact ID with creation disabled. [Acceptance procedure](docs/LIVE.md)
 
-**Architecture**　GitHub → Hookdeck signature verification → Bridge Poll → atomic SQLite event and cursor commit → Session and sandbox checks → Agent wake. This preview supports Poll. The host must run and load the target Session. Recovery across two independent stores can repeat effects, so design tasks for safe retries. [Architecture and recovery](docs/ARCHITECTURE.md)
+**Architecture**　GitHub → Hookdeck → authenticated Bridge Poll → SQLite cursor and receipt → Session and sandbox checks → Agent turn → optional result verification. The host must be running. Uncertain handoffs require operator review. [Architecture and recovery](docs/ARCHITECTURE.md)
 
 ## Install on Windows
 
@@ -17,14 +17,14 @@ From the source directory, run the following in PowerShell. The script builds a 
 ```powershell
 .\scripts\install.ps1
 # With a prebuilt archive (no npm pack step)
-.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.2.1.tgz
+.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.3.0-dev.9.tgz
 ```
 
 Open Desktop once to initialize its profile. After its tasks finish, fully quit Desktop before installing. Installation defaults to the Desktop profile and enables zero subscriptions. To trial an isolated profile, open a fresh shell, set `DSH_HOME` to a new directory and add `-Profile sdk`. The SDK profile initializes automatically. A new Desktop home needs the Desktop initialization step.
 
 ## Configure and verify
 
-1. Keep the target Session open. Obtain its exact ID from the host's session details or its session-log header. Use a dedicated local workspace and its existing sandbox mode.
+1. Use the native settings page or configure YAML. Obtain its exact ID from the host's session details or its session-log header. Use a dedicated local workspace and its existing sandbox mode.
 2. Append the rule from [example.patch.yml](docs/example.patch.yml) to the selected profile's `cordis.patch.yml` under `DSH_HOME/profiles/<profile>` (default home `~/.dsh`). An empty patch list `[]` can be replaced with the rule. Keep existing list entries. Fill the endpoint, repository in both locations, actual session ID, workspace and a private state file outside that workspace.
 3. Set `BRIDGE_MCP_SECRET` in DSH's credential store or the launching process environment. For a GitHub diagnostic, pre-authorize a read-only Issue tool and a report location. Review [security](SECURITY.md) and [GitHub acceptance](docs/LIVE.md).
 4. Run the bundled CLI with `plugin --profile desktop list dsh-mcp-events --depth 0` to verify the package. Reopen Desktop and check its plugin status. The SDK supports `--profile sdk --dump-config` for composition. Initialize polling before opening the test Issue. Verify the report, its Issue number and content. Hosted sources and authenticated polling need their own credentials.

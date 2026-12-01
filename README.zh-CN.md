@@ -1,14 +1,14 @@
 # dsh-mcp-events
 
-一个按本机授权规则，用外部事件唤醒指定 DeepSeek Harness Session 的 Cordis 插件。事件游标、待处理队列和去重记录保存在 SQLite。**v0.2.1 Developer Preview**，目前验证的宿主为 Windows Desktop DSH **0.2.2-rc.5**、Node 24，传输为 MCP **2026-07-28** 的 Events Beta 扩展及 Streamable HTTP Poll。[English](README.md)
+V0.3 本地开发预览，适配 Desktop 0.2.2-rc.5。在「插件 → dsh-mcp-events → 包含的组件 → dsh-mcp-events」打开控制页。先保存连接地址和凭证名称，再发现 Poll 事件，选择事件、会话、工作区及沙箱。默认仅记录事件。需要自动执行时，勾选唤醒并填写固定任务；可选择在会话缺失时创建。暂停保留游标和待办。历史分列展示投递、任务和文件验证。配置验证时，填写工作区内的文件名和报告必须包含的文字。
 
 ## 从 Issue 到诊断报告
 
 维护者可以约定：测试仓库收到新 Issue 时，唤醒一个专用 DSH 会话，读取该 Issue，然后在本地写一份诊断报告。例如，报告可以把“空标题会报错”拆成用户观察到的行为、可能的原因和需要补的回归测试。
 
-我们在发布候选上创建了一条真实 GitHub Issue。首投到达 DSH，但隔离宿主缺少模型凭证；补齐后，从 GitHub 重投同一条事件。最终验收中，DeepSeek Flash 调用了限定范围的 Issue 读取工具和报告写入工具，3 次模型请求成功，报告包含仅出现在正文中的测试标记。从收到事件到报告验收约 12.5 秒。这是一次运行记录。读取和写报告的工具由验收宿主提供。 [真实链路复验](docs/LIVE.md) · [本地 Demo](docs/DEMO.md)
+V0.3 验收使用 GitHub 对真实测试 Issue 的重新投递。DeepSeek Flash 的三次模型请求均成功，Agent 调用了限定仓库的 Issue 读取工具和报告写入工具，生成含正文标记的诊断报告。原生回合已完成，独立文件哈希与插件验证记录一致。另一次 Desktop 验收使用同一事件按需创建会话，并在冷启动后禁用创建、恢复原会话。[验收步骤](docs/LIVE.md)
 
-**链路**　GitHub → Hookdeck 验签 → Bridge 提供 Poll → 插件持久化事件与游标 → 检查 Session 和沙盒 → 唤醒 Agent。插件支持 Poll；宿主需运行并加载目标 Session。崩溃恢复可能重复执行，自动化任务应可安全重试。详见[架构与恢复](docs/ARCHITECTURE.md)。
+**链路**　GitHub → Hookdeck → 带鉴权的 Bridge Poll → SQLite 事件与游标 → 会话和沙箱检查 → Agent 回合 → 可选结果验证。宿主需运行。对投递后果不明的任务，保留记录供人工核对。[恢复机制](docs/ARCHITECTURE.md)
 
 ## 安装
 
@@ -17,7 +17,7 @@
 ```powershell
 .\scripts\install.ps1
 # 已有压缩包时
-.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.2.1.tgz
+.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.3.0-dev.9.tgz
 ```
 
 首次使用请先打开一次 Desktop，使其初始化 profile，等任务结束后完全退出再安装。默认安装到 desktop profile，初始订阅为空。要在隔离目录试装，在新的 PowerShell 中把 `DSH_HOME` 指到新目录后执行。SDK 用户可加 `-Profile sdk`。全新的独立目录优先用自动初始化的 SDK profile。

@@ -1,0 +1,22 @@
+import { descriptors } from './wire.js';
+
+class Controls {
+  typertRemote = Object.freeze({service:this,serviceKey:'mcpEventsControl',namespace:'mcpEventsControl'});
+  constructor(service) {this.service=service;}
+  snapshot() {
+    return this.service.status().subscriptions.map(({cursor,...row}) => ({...row,checkpoint:Boolean(cursor)}));
+  }
+  validateRoute(route) {return this.service.validateRoute(route);}
+  validateConnection(connection) {return this.service.validateConnection(connection);}
+  pause(id) {return this.service.cancel(id);}
+  resume(id) {return this.service.resume(id);}
+  discover(id) {return this.service.discover(id);}
+}
+
+export function mountControls(root,service) {
+  root.inject(['typert'],ctx => {
+    ctx.provide('mcpEventsControl',new Controls(service));
+    ctx.typert.register({package:'dsh-mcp-events',face:'host',schemas:[],model:{services:[],events:[],objects:[]},invocations:descriptors});
+  });
+}
+

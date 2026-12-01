@@ -72,7 +72,7 @@ test('cancel survives a restart and explicit resume drains the retained queue', 
   assert.equal(target.sends.length,1);
 });
 
-test('dispatching recovery reconciles persisted native evidence and otherwise reuses its id', async t=>{
+test('dispatching recovery quarantines missing native evidence and reconciles consumed evidence', async t=>{
   const c=config();const first=host(c,{flush:false});
   let controller=start(first.ctx,c,transport());t.after(()=>controller.dispose());
   await until(()=>controller.status().subscriptions[0].queue.dispatching===1 && first.sends.length===1);
@@ -80,15 +80,12 @@ test('dispatching recovery reconciles persisted native evidence and otherwise re
   const preservedId=first.sends[0].id;
   const stillUnavailable=host(c,{flush:false});
   controller=start(stillUnavailable.ctx,c,transport());
-  await until(()=>stillUnavailable.sends.length===1);
-  assert.equal(stillUnavailable.sends[0].id,preservedId);
-  await controller.dispose();
-  const restored=host(c,{history:stillUnavailable.history});
-  controller=start(restored.ctx,c,transport());
-  await until(()=>controller.status().subscriptions[0].queue.delivered===1);
-  assert.equal(restored.sends.length,0);
-  const recent=controller.status().subscriptions[0].recent;
-  assert.equal(recent[0].attempts,2);
+  await until(()=>controller.status().subscriptions[0].queue.rejected===1);
+  assert.equal(stillUnavailable.sends.length,0);
+  const [outcome]=controller.status().subscriptions[0].recent;
+  assert.equal(outcome.message_id,preservedId);
+  assert.equal(outcome.task,'unknown');
+  assert.equal(outcome.reason,'handoff-unconfirmed');
 });
 
 test('restored native inbox wakes once with the already queued message identity', async t=>{
@@ -146,5 +143,49 @@ test('flushed queued input stays dispatching until the native user message is co
  await until(()=>queue.length===1);
  await sleep(550);assert.equal(h.sends.length,1);assert.equal(controller.status().subscriptions[0].queue.dispatching,1);
  h.history.push({type:'user/message',data:queue.shift()});await until(()=>controller.status().subscriptions[0].queue.delivered===1);
+});
+
+
+test('unloaded and missing sessions use distinct activation paths and archived sessions stay closed',async t=>{
+  for(const mode of ['existing','missing','archived','forbidden']){
+    const c=config();c.subscriptions[0].createSession=true;
+    const h=host(c),agent=h.ctx.agents.get('target');h.ctx.agents.get=()=>undefined;
+    let creates=0,resolves=0;
+    const controller={async resolveAgent(){resolves++;if(mode==='forbidden')return {error:{code:'session/owned'}};
+      return mode==='missing'&&!creates?{error:{code:'session/not-found'}}:{agent};},
+      async create({sessionId,cwd}){assert.equal(sessionId,'target');assert.equal(cwd.toLowerCase(),c.subscriptions[0].workspace.toLowerCase());creates++;}};
+    const previous=h.ctx.get;h.ctx.get=n=>n==='sessionController'?controller:n==='workspaceRegistry'?{archivedSessionIds:mode==='archived'?['target']:[]}:previous(n);
+    const runtime=start(h.ctx,c,transport());t.after(()=>runtime.dispose());
+    await until(()=>runtime.status().subscriptions[0].queue.pending||h.sends.length);
+    if(['existing','missing'].includes(mode))await until(()=>h.sends.length===1);
+    else await sleep(500);
+    assert.equal(creates,mode==='missing'?1:0);assert.equal(h.sends.length,['existing','missing'].includes(mode)?1:0);
+    if(mode==='archived')assert.equal(resolves,0);await runtime.dispose();
+  }
+});
+test('timeout leaves an uncertain task visible and does not submit another wake',async t=>{
+  const c=config();c.taskTimeoutMs=1000;const h=host(c);
+  const runtime=start(h.ctx,c,transport());t.after(()=>runtime.dispose());
+  await until(()=>runtime.status().subscriptions[0].recent[0]?.task==='unknown');
+  const [row]=runtime.status().subscriptions[0].recent;
+  assert.equal(row.task_reason,'observation-timeout');assert.equal(row.state,'delivered');assert.equal(h.sends.length,1);
+});
+test('unchanged artifact does not verify even when the native turn completed',async t=>{
+  const {writeFileSync}=await import('node:fs');const c=config();const rule={file:'report.md',contains:'ready'};c.subscriptions[0].verify=rule;
+  writeFileSync(join(c.subscriptions[0].workspace,rule.file),'ready');
+  const h=host(c),agent=h.ctx.agents.get('target'),send=agent.followup;
+  agent.followup=m=>{h.history.push({type:'turn/start',data:{turn:1}},{type:'step/start',data:{turn:1}});send(m);
+    h.history.push({type:'turn/end',data:{turn:1,reason:{kind:'completed'}}});};
+  const runtime=start(h.ctx,c,transport());t.after(()=>runtime.dispose());
+  await until(()=>runtime.status().subscriptions[0].recent[0]?.task==='completed');
+  const [row]=runtime.status().subscriptions[0].recent;assert.equal(row.verification,'failed');assert.equal(row.task_reason,'file-rule-unmet');
+});
+test('two subscriptions cannot occupy a second slot while a prior receipt is still running',async t=>{
+  const c=config();c.maxConcurrent=1;c.subscriptions.push({...c.subscriptions[0],id:'second',sessionId:'other'});
+  const h=host(c),a=h.ctx.agents.get('target');const b={...a,session:{...a.session,id:'other'}};
+  h.ctx.agents.get=id=>id==='other'?b:a;
+  const runtime=start(h.ctx,c,transport());t.after(()=>runtime.dispose());
+  await until(()=>runtime.status().subscriptions.every(s=>s.queue.delivered+s.queue.pending===1));
+  await sleep(450);assert.equal(h.sends.length,1);
 });
 

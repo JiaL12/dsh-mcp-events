@@ -1,6 +1,9 @@
 import {createHash} from 'node:crypto';
 import {realpathSync, statSync} from 'node:fs';
-import {isAbsolute} from 'node:path';
+import {homedir} from 'node:os';
+import {verificationRule,artifact,ending} from './tasks.js';
+import {mountControls} from './controls.js';
+import {isAbsolute,join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {eventEndpoint, eventsClient, McpError} from './mcp.js';
 import {openStore} from './state.js';
@@ -27,7 +30,7 @@ function boundedInteger(value, name, min, max) {
   return value;
 }
 
-function validatedRoutes(config) {
+function validatedRoutes(config, connections) {
   if (!record(config) || !Array.isArray(config.subscriptions) || config.subscriptions.length > 24) throw new Error('Set subscriptions to an array with at most 24 entries');
   const ids = new Set();
   return config.subscriptions.map(route => {
@@ -35,16 +38,21 @@ function validatedRoutes(config) {
     if (!validId(route.sessionId) || !validId(route.event) || typeof route.wake !== 'boolean') throw new Error('Specify the exact Session, event and wake policy');
     if (!['read-only', 'workspace-write'].includes(route.sandboxMode)) throw new Error('Explicitly authorize read-only or workspace-write');
     if (route.wake && (typeof route.instruction !== 'string' || !route.instruction.trim() || route.instruction.length > 2000)) throw new Error('Automatic wakes require a short operator-authored instruction');
+    const source = route.connection ? connections.get(route.connection) : route;
+    if (!source) throw new Error('Unknown connection');
+    if (route.createSession !== undefined && typeof route.createSession !== 'boolean') throw new Error('Invalid createSession');
+    const verify = verificationRule(route.verify);
     const args = route.arguments ?? {};
     if (!record(args) || Buffer.byteLength(JSON.stringify(args)) > 8192) throw new Error('Expected bounded JSON subscription arguments');
-    if (route.bearerRef !== undefined && (typeof route.bearerRef !== 'string' || !/^[A-Z][A-Z0-9_]{0,95}$/.test(route.bearerRef))) throw new Error('Invalid bearer credential reference');
+    if (source.bearerRef !== undefined && (typeof source.bearerRef !== 'string' || !/^[A-Z][A-Z0-9_]{0,95}$/.test(source.bearerRef))) throw new Error('Invalid bearer credential reference');
     if (route.event === 'github.issues' && route.wake && !route.issue) throw new Error('A GitHub Issue wake requires a repository policy');
     const issue = route.issue === undefined ? undefined : issuePolicy(route.issue,args);
     ids.add(route.id);
     return {
-      id: route.id, endpoint: eventEndpoint(route.endpoint), event: route.event,
+      id: route.id, endpoint: eventEndpoint(source.endpoint), event: route.event,
       sessionId: route.sessionId, workspace: localDirectory(route.workspace), sandboxMode: route.sandboxMode,
-      wake: route.wake, instruction: route.instruction, args: structuredClone(args), issue, bearerRef:route.bearerRef,
+      wake: route.wake, instruction: route.instruction, args: structuredClone(args), issue, bearerRef:source.bearerRef,
+      ...(route.createSession ? {createSession:true} : {}), ...(verify ? {verify} : {}),
       maxWakes: route.maxWakes === undefined ? undefined : boundedInteger(route.maxWakes, 'maxWakes', 1, 100),
       minimumWakeIntervalMs: boundedInteger(route.minimumWakeIntervalMs ?? 30_000, 'minimumWakeIntervalMs', 1000, 86_400_000),
       pollFloorMs: boundedInteger(route.pollFloorMs ?? 1000, 'pollFloorMs', 1000, 60_000),
@@ -70,8 +78,25 @@ function nativeDelivery(agent, id) {
 }
 
 export function start(ctx, config, options = {}) {
-  const routes = validatedRoutes(config);
-  const store = routes.length ? openStore(config.statePath, routes.map(route => route.workspace)) : undefined;
+  const connections = new Map();
+  if (!Array.isArray(config.connections ?? []) || (config.connections?.length ?? 0) > 24) throw new Error('Invalid connections');
+  function validateConnection(source) {
+    if (!validId(source?.id) || (source.bearerRef !== undefined && (typeof source.bearerRef !== 'string' || !/^[A-Z][A-Z0-9_]{0,95}$/.test(source.bearerRef)))) throw new Error('Invalid connection id or bearer reference');
+    eventEndpoint(source.endpoint);
+    return true;
+  }
+  for (const source of config.connections ?? []) {
+    validateConnection(source);
+    if (connections.has(source.id)) throw new Error('Duplicate connection ID');
+    connections.set(source.id,{...source,endpoint:eventEndpoint(source.endpoint)});
+  }
+  const routes = validatedRoutes(config,connections);
+  const maxConcurrent = boundedInteger(config.maxConcurrent ?? 2,'maxConcurrent',1,8);
+  const timeout = boundedInteger(config.taskTimeoutMs ?? 300000,'taskTimeoutMs',1000,86400000);
+  const defaultState = join(process.env.DSH_HOME || join(homedir(),'.dsh'),'storages','dsh-mcp-events','events.sqlite');
+  const discoveryAbort = new AbortController();
+  const resolving = new Map();
+  const store = routes.length ? openStore(config.statePath ?? defaultState, routes.map(route => route.workspace)) : undefined;
   try { for (const route of routes) store.register(route); }
   catch (error) {store?.close(); throw error;}
   const active = new Map();
@@ -85,23 +110,103 @@ export function start(ctx, config, options = {}) {
     if (audit.length > 256) audit.shift();
   }
 
+  async function flushSession(state, agent) {
+    const timer = new AbortController();
+    try {
+      return await Promise.race([
+        ctx.sessions.flush(agent.session),
+        sleep(5000,false,{signal:AbortSignal.any([state.abort.signal,timer.signal]),ref:false}),
+      ]);
+    } finally {timer.abort();}
+  }
+
   async function confirm(state, agent, entry) {
     if (nativeDelivery(agent, entry.message_id) !== 'consumed') {
       state.waiting = 'native-consumption';
       return;
     }
-    const timer = new AbortController();
-    let flushed;
-    try {
-      flushed = await Promise.race([
-        ctx.sessions.flush(agent.session),
-        sleep(5000, false, {signal:AbortSignal.any([state.abort.signal,timer.signal]), ref:false}),
-      ]);
-    } finally { timer.abort(); }
+    const flushed = await flushSession(state,agent);
     if (!flushed) {note(state,'persistence-unconfirmed',{key:entry.key});return;}
     store.finish(state.route.id,entry.key,'delivered');
     state.delivered++;
     note(state,'persisted',{key:entry.key,messageId:entry.message_id});
+  }
+
+  async function resolveSession(state, allowCreation) {
+    const {route}=state;
+    if (ctx.get('workspaceRegistry')?.archivedSessionIds?.includes(route.sessionId)) return;
+    const live = ctx.agents.get(route.sessionId);
+    if (live) return live.session.header.origin==='subagent' ? undefined : live;
+    const controller = ctx.get('sessionController');
+    if (!controller) return;
+    const found = await controller.resolveAgent(route.sessionId);
+    if (!found.error) {state.activation='restored';note(state,'session-restored');return found.agent;}
+    if (found.error.code !== 'session/not-found') throw found.error;
+    if (ctx.get('workspaceRegistry')?.archivedSessionIds?.includes(route.sessionId)) return;
+    if (!allowCreation || !route.createSession || state.abort.signal.aborted || disposeTask || !store.subscription(route.id)?.enabled) return;
+    await controller.create({sessionId:route.sessionId,cwd:route.workspace});
+    const restored = await controller.resolveAgent(route.sessionId);
+    if (restored.error) throw restored.error;
+    state.activation='created';note(state,'session-created');
+    return restored.agent;
+  }
+
+  async function target(state, allowCreation) {
+    if (state.abort.signal.aborted) return;
+    const {route} = state;
+    if (ctx.get('workspaceRegistry')?.archivedSessionIds?.includes(route.sessionId)) return;
+    const live = ctx.agents.get(route.sessionId);
+    if (live) return live.session.header.origin==='subagent' ? undefined : live;
+    if (state.activationFailures >= 3) {state.waiting='activation-retry-limit';return;}
+    if (Date.now() < (state.nextActivation ?? 0)) return;
+    state.nextActivation = Date.now() + 3000;
+    if (!resolving.has(route.sessionId)) {
+      const promise = resolveSession(state,allowCreation).finally(() => resolving.delete(route.sessionId));
+      resolving.set(route.sessionId,promise);
+    }
+    const pending = resolving.get(route.sessionId);
+    const deadline = AbortSignal.any([state.abort.signal,AbortSignal.timeout(5000)]);
+    let stop;
+    try {
+      const agent = await Promise.race([pending,new Promise((_,reject) => {
+        stop = () => reject(deadline.reason);
+        deadline.addEventListener('abort',stop,{once:true});
+        if (deadline.aborted) stop();
+      })]);
+      state.activationFailures=0;
+      return agent;
+    } catch (error) {
+      if (!state.abort.signal.aborted) {
+        state.activationFailures=(state.activationFailures??0)+1;
+        state.nextActivation=Date.now()+1000*2**state.activationFailures;
+        state.lastError=error?.code==='session/not-found'?'session/not-found':'session-activation-failed';
+      }
+      throw error;
+    } finally { deadline.removeEventListener('abort',stop); }
+  }
+
+  async function reconcile(state) {
+    const {route} = state;
+    for (const item of store.tracking(route.id)) {
+      const agent = await target(state,false);
+      state.abort.signal.throwIfAborted();
+      const result = agent && ending(agent.session.snapshotEvents(),item.message_id);
+      if (result && item.state === 'delivered' && await flushSession(state,agent)) {
+        state.abort.signal.throwIfAborted();
+        let check = 'not-configured', reason = result.reason, hash = null;
+        if (result.task === 'failed') check = 'not-run';
+        else if (route.verify) {
+          const file = artifact(route.workspace,route.verify);
+          check = !file.error && file.matches && item.baseline && file.hash !== item.baseline ? 'verified' : 'failed';
+          reason = file.error ?? (check === 'verified' ? 'file-rule-matched' : 'file-rule-unmet');
+          hash = file.hash ?? null;
+        }
+        store.outcome(item.message_id,result.task,check,reason,hash);
+      } else if (Date.now() - item.started >= timeout) {
+        store.outcome(item.message_id,'unknown','not-run','observation-timeout');
+        if (item.state === 'dispatching') store.finish(route.id,item.key,'rejected','handoff-unconfirmed');
+      }
+    }
   }
 
   async function deliver(state) {
@@ -110,32 +215,43 @@ export function start(ctx, config, options = {}) {
     signal.throwIfAborted();
     const entry = store.next(route.id);
     if (!entry) return;
-    const agent = ctx.agents.get(route.sessionId);
-    if (!agent || ctx.get('workspaceRegistry')?.archivedSessionIds?.includes(route.sessionId)) {state.waiting='session-unavailable';return;}
+    const agent = await target(state,entry.state === 'pending');
+    signal.throwIfAborted();
+    if (!agent || ctx.get('workspaceRegistry')?.archivedSessionIds?.includes(route.sessionId)) {state.waiting=state.activationFailures>=3?'activation-retry-limit':'session-unavailable';return;}
     if (agent.session.id !== route.sessionId) {state.waiting='policy-denied';return;}
     const evidence = entry.state === 'dispatching' ? nativeDelivery(agent,entry.message_id) : 'absent';
     if (evidence === 'consumed') {await confirm(state,agent,entry);return;}
     if (evidence === 'queued' && state.handedOff === entry.message_id) {state.waiting='native-consumption';return;}
-    if (agent.status !== 'idle' || wakeBusy.has(route.sessionId)) {state.waiting='session-busy';return;}
+    if (agent.status !== 'idle' || wakeBusy.has(route.sessionId) || wakeBusy.size >= maxConcurrent) {state.waiting='session-busy';return;}
     const policy = ctx.sandboxPolicy.resolve({session:agent.session});
     if (!agent.session.header.cwd || localDirectory(agent.session.header.cwd) !== route.workspace || localDirectory(policy.workspaceRoot) !== route.workspace || policy.mode !== route.sandboxMode || policy.additionalWritableRoots?.length) {
       state.waiting='policy-denied';return;
     }
     if (evidence === 'removed') {
       store.finish(route.id,entry.key,'rejected','native-inbox-removed');
+      store.outcome(entry.message_id,'failed','not-run','native-inbox-removed');
       note(state,'native-inbox-removed',{key:entry.key});
       return;
     }
     if (entry.state === 'dispatching' && evidence === 'absent') {
-      const retryMs = Math.min(60000, 1000 * 2 ** Math.min(entry.attempts - 1, 6));
-      if (Date.now() < store.subscription(route.id).last_wake + retryMs) {state.waiting='delivery-backoff';return;}
+      store.finish(route.id,entry.key,'rejected','handoff-unconfirmed');
+      store.outcome(entry.message_id,'unknown','not-run','handoff-unconfirmed');
+      return;
     }
     if (entry.state === 'pending') {
+      const occupied=new Set([...active.values()].filter(s=>store.tracking(s.route.id).length).map(s=>s.route.sessionId));
+      if (occupied.has(route.sessionId) || occupied.size>=maxConcurrent) {state.waiting='task-in-progress';return;}
       if (route.maxWakes !== undefined && state.delivered >= route.maxWakes) {state.waiting='wake-limit';return;}
       if (Date.now() < store.subscription(route.id).last_wake + route.minimumWakeIntervalMs) {state.waiting='cooldown';return;}
     }
     signal.throwIfAborted();
-    store.begin(route.id,entry.key);
+    const before = route.verify ? artifact(route.workspace,route.verify) : {};
+    if (before.error) {
+      store.finish(route.id,entry.key,'rejected',before.error);
+      return;
+    }
+    state.lastError=undefined;
+    store.begin(route.id,entry.key,before.hash);
     const message = wakeMessage(route,entry);
     wakeBusy.add(route.sessionId);
     try {
@@ -166,8 +282,8 @@ export function start(ctx, config, options = {}) {
     let nextPoll = 0;
     while (!signal.aborted) {
       state.waiting = undefined;
-      try { await deliver(state); }
-      catch (error) { if (!signal.aborted) note(state,'delivery-error',{code:errorCode(error)}); }
+      try { await reconcile(state); await deliver(state); }
+      catch (error) { if (!signal.aborted) {state.waiting='delivery-error';state.lastError=errorCode(error);note(state,'delivery-error',{code:state.lastError});} }
       if (signal.aborted) break;
       if (Date.now() >= nextPoll && state.status !== 'blocked') {
         try {
@@ -188,12 +304,14 @@ export function start(ctx, config, options = {}) {
           state.polls++;
           if (state.status !== 'polling' || batch.length || result.truncated) note(state,'poll-committed',{...resultState,gap:result.truncated});
           state.status='polling';
+          state.pollError=undefined;
           failures=0;
           nextPoll=Date.now()+Math.max(route.pollFloorMs,result.hasMore ? 0 : result.nextPollMs);
           if (resultState.added) continue;
         } catch (error) {
           if (signal.aborted) break;
           const code=errorCode(error);
+          state.pollError=code;
           note(state,'poll-error',{code});
           if (['HTTP_401','HTTP_403',-32024,-32601,-32602,-32023,-32026,'EVENTS_NOT_ADVERTISED','POLL_EVENT_UNAVAILABLE','INVALID_HEADER_ARGUMENT','MISSING_OR_INVALID_BEARER'].includes(code)) {
             state.status='blocked';
@@ -224,7 +342,7 @@ export function start(ctx, config, options = {}) {
   function status() {
     if (final) return structuredClone(final);
     return structuredClone({disposed:false,subscriptions:[...active.values()].map(state => ({
-      id:state.route.id,sessionId:state.route.sessionId,status:state.status,waiting:state.waiting,polls:state.polls,catalog:state.catalog,
+      id:state.route.id,sessionId:state.route.sessionId,activation:state.activation,status:state.status,lastError:state.pollError??state.lastError,waiting:state.waiting,polls:state.polls,catalog:state.catalog,
       cursor:store.subscription(state.route.id).cursor,gaps:store.subscription(state.route.id).cursor_gaps,
       queue:store.summary(state.route.id),recent:store.history(state.route.id),
     })),audit});
@@ -246,6 +364,7 @@ export function start(ctx, config, options = {}) {
     const state=active.get(id);
     if (!state || disposeTask || !['cancelled','blocked'].includes(state.status)) return false;
     state.status='resuming';
+    state.activationFailures=0;state.nextActivation=0;
     state.abort?.abort();
     await state.task;
     if (disposeTask || state.status !== 'resuming') return false;
@@ -254,8 +373,23 @@ export function start(ctx, config, options = {}) {
     return true;
   }
 
-  return Object.freeze({status,cancel,resume,dispose() {
+  async function discover(id) {
+    const source = connections.get(id);
+    if (!source || disposeTask) throw new Error('Unknown or inactive connection');
+    const token = source.bearerRef ? async () => (await ctx.get('credentials')?.resolve(source.bearerRef))?.value ?? process.env[source.bearerRef] : undefined;
+    const catalog = await eventsClient(source.endpoint,{...options,token}).discover(discoveryAbort.signal);
+    return [...catalog.values()].filter(item=>item.delivery.includes('poll')).map(item=>item.name);
+  }
+  function validateRoute(route) {
+    const all=validatedRoutes({subscriptions:[...config.subscriptions,route]},connections);
+    const last=all.at(-1);
+    const candidate=store??openStore(config.statePath??defaultState,all.map(r=>r.workspace));
+    try {candidate.check(last); } finally {if(!store)candidate.close();}
+    return true;
+  }
+  return Object.freeze({status,cancel,resume,discover,validateRoute,validateConnection,dispose() {
     return disposeTask ??= (async () => {
+      discoveryAbort.abort();
       for (const state of active.values()) state.abort?.abort();
       await Promise.all([...active.values()].map(state => state.task));
       try { final={...status(),disposed:true}; }
@@ -268,4 +402,6 @@ export function apply(ctx, config) {
   const controller=start(ctx,config);
   ctx.effect(() => () => controller.dispose(),'dsh-mcp-events.workers');
   ctx.provide(serviceName,controller);
+  mountControls(ctx,controller);
 }
+export {Config} from './config.js';
