@@ -1,3 +1,4 @@
+import {scheduleSchema,scheduler} from './schedule.js';
 import {randomUUID} from 'node:crypto';
 import {existsSync, lstatSync, mkdirSync, realpathSync} from 'node:fs';
 import {dirname, isAbsolute, relative, resolve, sep} from 'node:path';
@@ -43,7 +44,7 @@ export function openStore(file, workspaces = []) {
   try {
     exec('PRAGMA busy_timeout=800; PRAGMA locking_mode=EXCLUSIVE; PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON');
     const version = db.prepare('PRAGMA user_version').get().user_version;
-    if (![0,1,2,3].includes(version)) throw new Error('Unsupported queue database version');
+    if (![0,1,2,3,4].includes(version)) throw new Error('Unsupported queue database version');
     transaction(() => {exec(`
       CREATE TABLE IF NOT EXISTS subscriptions (
         id TEXT PRIMARY KEY, config TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
@@ -66,20 +67,23 @@ export function openStore(file, workspaces = []) {
         reason TEXT, hash TEXT
       );
     `);
+      exec(scheduleSchema);
       if (version < 3) exec(`
         ALTER TABLE tasks ADD COLUMN contract INTEGER CHECK(contract IN (1,2));
         ALTER TABLE tasks ADD COLUMN held INTEGER NOT NULL DEFAULT 0 CHECK(held IN (0,1));
         UPDATE tasks SET held=1 WHERE task='tracking' OR reason='observation-timeout';
         CREATE INDEX tasks_held ON tasks(message_id) WHERE held=1;
-        PRAGMA user_version=3;
+
       `);
+      exec('PRAGMA user_version=4');
     });
   } catch (error) {db.close(); throw error;}
 
   const statement = sql => db.prepare(sql);
   const lookup = statement('SELECT * FROM subscriptions WHERE id=?');
   const insert = statement("INSERT INTO events(subscription,key,data,received_at,message_id,state) VALUES(?,?,?,?,?,?) ON CONFLICT(subscription,key) DO NOTHING");
-  const queue = statement("SELECT e.*,t.contract FROM events e LEFT JOIN tasks t USING(message_id) WHERE subscription=? AND state IN ('pending','dispatching') ORDER BY seq LIMIT 1");
+  const schedule=scheduler(db);
+  const policies=new Map();
   return {
     check(route) {
       checkStateLocation(file,[route.workspace]);
@@ -87,6 +91,7 @@ export function openStore(file, workspaces = []) {
       if(row && row.config!==JSON.stringify(canonical(route))) throw new Error('Previously authorized ID; use a new subscription ID');
     },
     register(route) {
+      if(route.schedule)policies.set(route.id,route.schedule);
       const config = JSON.stringify(canonical(route));
       transaction(() => {
         const row = lookup.get(route.id);
@@ -114,7 +119,9 @@ export function openStore(file, workspaces = []) {
           ON CONFLICT(subscription) DO UPDATE SET possible_gaps=possible_gaps+?`).run(id,Number(firstCheckpoint && expectedCursor===null));
         let added = 0;
         for (const item of batch) {
-          const insertResult = insert.run(id,item.key,JSON.stringify(item.data ?? {}),new Date().toISOString(),randomUUID(),item.rejection ? 'rejected' : 'pending');
+          const now=Date.now();
+          const insertResult = insert.run(id,item.key,JSON.stringify(item.data ?? {}),new Date(now).toISOString(),randomUUID(),item.rejection ? 'rejected' : 'pending');
+          if(insertResult.changes && !item.rejection && policies.has(id))schedule.add(id,insertResult.lastInsertRowid,item,policies.get(id),now);
           if (insertResult.changes && item.rejection) statement('UPDATE events SET reason=? WHERE subscription=? AND key=?').run(item.rejection,id,item.key);
           added += Number(insertResult.changes);
         }
@@ -124,16 +131,20 @@ export function openStore(file, workspaces = []) {
         return {added, duplicates:batch.length-added};
       });
     },
-    next(id) {return queue.get(id);},
+    next(id) {return schedule.next(id,Date.now(),policies.has(id));},
+    members(seq) {return schedule.members(seq);},
     begin(id, key, baseline = null, maxWakes, contract = 2) {
       return transaction(() => {
         if (!lookup.get(id)?.enabled) throw new Error('CANCELLED');
+        if(policies.has(id) && schedule.next(id,Date.now(),true)?.key!==key)return false;
         if (maxWakes !== undefined) {
           const used=statement('SELECT count(*) AS n FROM events WHERE subscription=? AND attempts>0').get(id).n;
           const event=statement('SELECT attempts FROM events WHERE subscription=? AND key=?').get(id,key);
           if (event?.attempts===0 && used>=maxWakes) return false;
         }
         const changed = statement("UPDATE events SET state='dispatching', attempts=attempts+1, reason=NULL WHERE subscription=? AND key=? AND state IN ('pending','dispatching')").run(id,key);
+        if(policies.has(id))statement(`UPDATE events SET state='dispatching' WHERE state='pending' AND seq IN
+          (SELECT s.seq FROM scheduled s JOIN events h ON h.seq=s.leader WHERE h.subscription=? AND h.key=?)`).run(id,key);
         if (!changed.changes) throw new Error('EVENT_NOT_PENDING');
         statement(`INSERT INTO tasks(message_id,started,baseline,contract,held)
           SELECT message_id,?,?,?,1 FROM events WHERE subscription=? AND key=?
@@ -144,6 +155,8 @@ export function openStore(file, workspaces = []) {
     },
     finish(id,key,state,reason = null) {
       if (!['delivered','rejected'].includes(state)) throw new Error('Invalid terminal state');
+      if(policies.has(id))statement(`UPDATE events SET state=?,reason=? WHERE state IN ('pending','dispatching') AND seq IN
+        (SELECT s.seq FROM scheduled s JOIN events h ON h.seq=s.leader WHERE h.subscription=? AND h.key=?)`).run(state,reason,id,key);
       statement("UPDATE events SET state=?,reason=? WHERE subscription=? AND key=? AND state IN ('pending','dispatching')").run(state,reason,id,key);
     },
     held(id) {
@@ -169,7 +182,7 @@ export function openStore(file, workspaces = []) {
       for (const row of statement('SELECT state,count(*) AS count FROM events WHERE subscription=? GROUP BY state').iterate(id)) totals[row.state]=row.count;
       return totals;
     },
-    history(id, limit = 40) {return statement(`SELECT json_extract(e.data,'$.number') AS issue_number,e.data AS mapped_data,e.key,e.state,e.attempts,e.message_id,e.reason,e.received_at,t.task,t.verification,t.reason AS task_reason,t.held,t.hash FROM events e LEFT JOIN tasks t USING(message_id) WHERE e.subscription=? ORDER BY seq DESC LIMIT ?`).all(id,limit).reverse();},
+    history(id, limit = 40) {return statement(`SELECT json_extract(e.data,'$.number') AS issue_number,e.data AS mapped_data,e.key,e.state,e.attempts,e.message_id,e.reason,e.received_at,t.task,t.verification,t.reason AS task_reason,t.held,t.hash,s.correlation,s.source_at,h.message_id AS batch_id,t.started AS dispatch_ms FROM events e LEFT JOIN scheduled s ON s.seq=e.seq LEFT JOIN events h ON h.seq=s.leader LEFT JOIN tasks t ON t.message_id=coalesce(h.message_id,e.message_id) WHERE e.subscription=? ORDER BY e.seq DESC LIMIT ?`).all(id,limit).reverse();},
     close() {db.close();},
   };
 }

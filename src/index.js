@@ -1,3 +1,4 @@
+import {schedulePolicy} from './schedule.js';
 import {acquire} from './transport.js';
 import {webhookConfig} from './webhook.js';
 import {wakeMessage,nativeReceipt,originalContract,receiptContract,observe,admissionBlocker} from './lifecycle.js';
@@ -57,9 +58,11 @@ function validatedRoutes(config, connections) {
     if (issue && route.event!=='github.issues') throw Error('Issue policy requires github.issues');
     if (!['auto','poll','push','webhook'].includes(route.transport??'auto')) throw Error('Unknown delivery mode');
     if (route.transport==='webhook' && (!route.webhook || !source.bearerRef)) throw Error('Authorize a callback and bearer credential first');
+    const fields=projection?Object.keys(projection.fields):issue?['repository','number','action']:[];
+    const schedule=schedulePolicy(route.schedule,fields);
     ids.add(route.id);
     return {
-      id: route.id, endpoint: eventEndpoint(source.endpoint), event: route.event,
+      id: route.id, ...(schedule?{schedule}:{}), endpoint: eventEndpoint(source.endpoint), event: route.event,
       sessionId: route.sessionId, workspace: localDirectory(route.workspace), sandboxMode: route.sandboxMode,
       wake: route.wake, instruction: route.instruction, args: structuredClone(args), ...(projection?{projection}:{}), issue, bearerRef:source.bearerRef,
       ...(route.createSession ? {createSession:true} : {}), ...(verify ? {verify} : {}),
@@ -211,9 +214,10 @@ export function start(ctx, config, options = {}) {
     }
     state.lastError=undefined;
     if (!store.begin(route.id,entry.key,before.hash,route.maxWakes,contract)) {
-      state.waiting='wake-limit';
+      state.waiting=store.next(route.id)?.seq===entry.seq?'wake-limit':'schedule-changed';
       return;
     }
+    if(route.schedule?.merge)entry.members=store.members(entry.seq);
     const message = wakeMessage(route,entry,contract);
     const recovered = entry.state==='dispatching';
     ctx.agents.withoutInitiator(() => {
@@ -224,6 +228,27 @@ export function start(ctx, config, options = {}) {
     note(state,'woken',{key:entry.key,sessionId:route.sessionId,messageId:message.id,recovered});
   }
 
+  const scheduledSessions=new Set(routes.filter(r=>r.schedule).map(r=>r.sessionId));
+  const admitting=new Set();
+  async function dispatchSession(sessionId) {
+    if(admitting.has(sessionId))return;
+    admitting.add(sessionId);
+    try {
+      const candidates=[];
+      for(const state of active.values()){
+        if(state.route.sessionId!==sessionId || !state.abort || state.abort.signal.aborted || !store.subscription(state.route.id).enabled)continue;
+        const entry=store.next(state.route.id);
+        if(entry)candidates.push({state,entry});
+      }
+      candidates.sort((a,b)=>Number(b.entry.state==='dispatching')-Number(a.entry.state==='dispatching') ||
+        b.entry.priority-a.entry.priority || a.entry.seq-b.entry.seq);
+      for(const {state} of candidates){
+        if(state.abort.signal.aborted || !store.subscription(state.route.id).enabled)continue;
+        await deliver(state);
+      }
+    } finally {admitting.delete(sessionId);}
+  }
+
   async function worker(state,paused) {
     const {route} = state;
     const signal = state.abort.signal;
@@ -232,7 +257,7 @@ export function start(ctx, config, options = {}) {
     async function tasks() {
       while(!signal.aborted){
         state.waiting=undefined;
-        try{await observe(state,observer);if(!paused)await deliver(state);}
+        try{await observe(state,observer);if(!paused){if(scheduledSessions.has(route.sessionId))await dispatchSession(route.sessionId);else await deliver(state);}}
         catch(error){if(!signal.aborted){state.lastError=errorCode(error);note(state,'delivery-error',{code:state.lastError});}}
         if(paused && !store.held(route.id).length)return;
         try{await sleep(250,undefined,{signal});}catch{return;}

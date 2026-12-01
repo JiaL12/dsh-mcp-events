@@ -111,6 +111,7 @@ const React = require('react');
 const h = React.createElement;
 const {useState,useEffect} = React;
 const words = {
+  advanced:['Advanced scheduling','高级调度'],by:['Correlation field (mapped name)','关联字段（映射后的名称）'],merge:['Merge matching events','合并关联事件'],debounce:['Quiet window (ms)','去抖窗口（毫秒）'],priority:['Priority (0–9)','优先级（0–9）'],expiry:['Expire after receipt (ms, 0 disables)','收件后过期（毫秒，0 为关闭）'],
   customMapping:['Choose mapped fields','自选映射字段'],mapping:['Fields for the Agent','传给 Agent 的字段'],sample:['Sample event data (JSON)','样本事件数据（JSON）'],preview:['Preview selected data','预览投递数据'],condition:['Filter field','过滤字段'],operand:['Comparison value (JSON)','比较值（JSON）'],alias:['Output name','映射名称'],arguments:['Subscription parameters','订阅参数'],summary:['Discover external events and route them to a Session.','发现外部事件并投递至指定会话。'],
   gap:['Server-reported gaps','服务端报告的缺口'],possibleGap:['Reconnects without replay','无回放能力的重连'],
   saveMode:['Save delivery mode','保存投递方式'],transport:['Delivery mode','投递方式'],connected:['Connected','已连接'],callback:['HTTPS callback URL','HTTPS 回调地址'],path:['Local forward path (optional)','本地转发路径（可选）'],port:['Loopback port','本地回环端口'],secretRef:['Signing credential name','签名凭证名称'],
@@ -205,6 +206,9 @@ function Page({form,t,api}) {
   const schema=catalog?.find(e=>e.name===draft.event);
   const generic=schema && (draft.event!=='github.issues'||draft.customMapping);
   const outputs=generic&&!schema.unsupported?leaves(schema.payloadSchema).filter(f=>!['array','null'].includes(f.type)):[];
+  const correlationFields=generic ? [...new Set(Object.values(draft.fields??{}).filter(Boolean))] :
+    draft.event==='github.issues'?['repository','number','action']:[];
+  const by=correlationFields.includes(draft.by)?draft.by:'';
   function policy(){
     const fields=Object.fromEntries(Object.entries(draft.fields??{}).map(([path,alias])=>[alias,path]));
     if(Object.keys(fields).length!==Object.keys(draft.fields??{}).length)throw Error('Duplicate output name');
@@ -247,6 +251,9 @@ function Page({form,t,api}) {
       sandboxMode:draft.mode??'read-only',wake:!!draft.wake,createSession:!!draft.create};
     if(!route.id||!route.workspace||!route.sessionId||!route.event)throw Error(t('newConfig'));
     if(routes.some(r=>r.id===route.id))throw Error('Duplicate subscription ID');
+    if(by||draft.merge||Number(draft.priority)||Number(draft.expiry))route.schedule={
+      ...(by?{by}:{}),merge:!!draft.merge,debounceMs:draft.merge?Number(draft.debounce):0,
+      priority:Number(draft.priority||0),expiresMs:Number(draft.expiry||0)};
     route.transport=draft.transport??'auto';
     if(route.transport==='webhook')route.webhook={url:draft.callback,port:Number(draft.port),...(draft.path?{path:draft.path}:{}),secretRef:draft.secretRef};
     if(route.wake)route.instruction=draft.template;
@@ -266,7 +273,7 @@ function Page({form,t,api}) {
       apply:route=>act(async()=>{await api.validateRoute(route);await save('subscriptions',routes.map(r=>r.id===route.id?route:r));})}):null,
     h('section',null,h('h4',null,t('history'),selected?' · '+selected.id:''),selected?.recent?.length?h('div',{className:'scroll'},h('table',null,
       h('thead',null,h('tr',null,...['received','identity','delivery','task','result','reason'].map(k=>h('th',{key:k},t(k))))),
-      h('tbody',null,...[...selected.recent].reverse().map(row=>h('tr',{key:row.key},h('td',{title:row.key},new Date(row.received_at).toLocaleString()),h('td',{title:row.key},h('details',null,h('summary',null,row.issue_number?'#'+row.issue_number:row.key.slice(0,10)),h('pre',null,JSON.stringify(JSON.parse(row.mapped_data??'{}'),null,2)))),
+      h('tbody',null,...[...selected.recent].reverse().map(row=>h('tr',{key:row.key},h('td',{title:row.key},new Date(row.received_at).toLocaleString()),h('td',{title:row.key},h('details',null,h('summary',null,row.issue_number?'#'+row.issue_number:row.key.slice(0,10)),h('pre',null,JSON.stringify(row.batch_id?{fields:JSON.parse(row.mapped_data),batch:row.batch_id,correlation:row.correlation?JSON.parse(row.correlation):null,sourceTime:row.source_at}:JSON.parse(row.mapped_data??'{}'),null,2)))),
         h('td',null,label(row.reason==='observe-only'?'observe-only':row.reason==='handoff-unconfirmed'?'unknown':row.state)),h('td',null,label(row.task)),h('td',{title:row.hash??''},label(row.verification)),h('td',null,[label(row.reason??row.task_reason),...(row.held && row.task!=='tracking'?[t('awaiting-idle')]:[])].join(' · '))))))):h('p',{className:'muted'},t('noHistory'))),
     h('details',{className:'editor'},h('summary',null,t('sourceSetup')),
       ...connections.map(c=>h('div',{key:c.id},h('strong',null,c.id),' · ',h('code',null,c.endpoint))),
@@ -287,6 +294,11 @@ function Page({form,t,api}) {
         h('label',null,t('mode'),h('select',{value:draft.mode??'read-only',onChange:e=>change(()=>edit({...draft,mode:e.target.value}))},...['read-only','workspace-write'].map(m=>h('option',{key:m},m)))),
         check('wake'),check('create'),draft.wake?field('template','template',draft,edit):null,
         field('filename','filename',draft,edit),draft.filename?field('contains','contains',draft,edit):null),
+      h('details',{className:'editor'},h('summary',null,t('advanced')),h('label',null,t('by'),
+        h('select',{value:by,onChange:e=>update({by:e.target.value})},h('option',{value:''},t('select')),
+          ...correlationFields.map(name=>h('option',{key:name,value:name},name)))),check('merge'),
+        draft.merge?field('debounce','debounce',draft,edit,{type:'number',min:1}):null,
+        field('priority','priority',draft,edit,{type:'number',min:0,max:9}),field('expiry','expiry',draft,edit,{type:'number',min:0})),
       draft.event==='github.issues'?check('customMapping'):null,genericForm(),draft.event==='github.issues'&&!generic?previewForm():null,h('div',{className:'actions'},button('save',()=>act(addRoute),!ready||!api||!draft.event),
         selected && (remove===selected.id?button('confirm',()=>act(async()=>{await save('subscriptions',routes.filter(r=>r.id!==selected.id));setRemove('');}),!ready):button('remove',()=>setRemove(selected.id),!ready)),
         remove?button('cancel',()=>setRemove('')):null)),

@@ -1,7 +1,7 @@
 import {createServer} from 'node:http';
 import {createHash,createHmac,timingSafeEqual} from 'node:crypto';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {McpError,resolveCredential} from './mcp.js';
+import {McpError,resolveCredential,termination} from './mcp.js';
 
 export function webhookConfig(value) {
   const url=new URL(value.url);
@@ -52,8 +52,10 @@ export async function webhook({route,descriptor,client,signal,secret,commit,curs
       if(!subscription)return reply(503);
       if(req.headers['x-mcp-subscription-id']!==subscription)return reply(403);
       if(p.type==='terminated'){
-        const saved=commit({events:[],cursor:cursor(),controlOnly:true,terminate:true},[id]);
-        reply(200);if(!saved.replayed)controller.abort(new McpError('EVENT_TERMINATED'));return;
+        let end;
+        try { end=termination(p.error); } catch { return reply(400); }
+        const saved=commit({events:[],cursor:cursor(),controlOnly:true,terminate:end.code==='EVENT_TERMINATED'},[id]);
+        reply(200);if(!saved.replayed)controller.abort(end);return;
       }
       if(p.type!==undefined && p.type!=='gap')return reply(400);
       const saved=commit({events:p.type==='gap'?[]:[p],cursor:p.cursor,truncated:p.type==='gap'},[id]);
@@ -75,7 +77,7 @@ export async function webhook({route,descriptor,client,signal,secret,commit,curs
       finally {refreshing=false;}
       if(result.resultType!=='complete'||typeof result.id!=='string'||!result.id.length||result.id.length>512||typeof result.truncated!=='boolean')throw new McpError('INVALID_SUBSCRIPTION');
       const delay=typeof result.refreshBefore==='string'?Date.parse(result.refreshBefore)-Date.now():NaN;
-      if(!Number.isFinite(delay)||delay<100){
+      if(!Number.isFinite(delay)||delay<=0){
         await client.unsubscribe(descriptor,route.args,url,active);
         throw new McpError('INVALID_EXPIRATION');
       }
@@ -83,7 +85,7 @@ export async function webhook({route,descriptor,client,signal,secret,commit,curs
       commit({events:[],cursor:revision===before?result.cursor:cursor(),truncated:result.truncated});
       subscription=result.id;ready();
       if(result.deliveryStatus?.lastError)notice('CALLBACK_DELIVERY_ERROR');
-      await sleep(Math.min(3600000,Math.max(50,Math.floor(delay*0.75))),undefined,{signal:active});
+      await sleep(Math.min(3600000,Math.max(1,Math.floor(delay*0.75))),undefined,{signal:active});
     }
   }catch(e){if(controller.signal.aborted)throw controller.signal.reason;throw e;}
   finally {

@@ -13,6 +13,18 @@ export class McpError extends Error {
   }
 }
 
+// Only rediscover on an explicit catalog change. Credential revocation must stop delivery.
+function catalogChange(error) {
+  return (error?.code === -32023 && error.data?.kind === 'event') ||
+    (error?.code === -32026 && error.data?.reason === 'schema_changed' &&
+      ['inputSchema','payloadSchema'].includes(error.data.feature));
+}
+export function termination(error) {
+  if (!record(error) || !Number.isInteger(error.code) || typeof error.message !== 'string' ||
+      (error.data !== undefined && !record(error.data))) throw new McpError('INVALID_TERMINATION');
+  return new McpError(catalogChange(error) ? 'EVENT_CATALOG_CHANGED' : 'EVENT_TERMINATED');
+}
+
 export function eventEndpoint(value) {
   const url = new URL(value);
   const loopback = ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname);
@@ -85,7 +97,7 @@ function parseReply(text, type, id) {
 }
 
 export function validateOccurrence(event,name){
-  if (!record(event) || event.name !== name || typeof event.eventId !== 'string' || event.eventId.length === 0 || event.eventId.length > 1024 || typeof event.timestamp !== 'string' || event.timestamp.length > 64 || !Number.isFinite(Date.parse(event.timestamp)) || !Object.hasOwn(event, 'data')) {
+  if (!record(event) || event.name !== name || typeof event.eventId !== 'string' || event.eventId.length === 0 || event.eventId.length > 1024 || typeof event.timestamp !== 'string' || event.timestamp.length > 64 || !Number.isFinite(Date.parse(event.timestamp)) || !record(event.data)) {
     throw new McpError('INVALID_EVENT_OCCURRENCE');
   }
 }
@@ -113,7 +125,7 @@ export function eventsClient(endpoint, options = {}) {
     const id = ++serial;
     const metadata = {
       'io.modelcontextprotocol/protocolVersion': protocol,
-      'io.modelcontextprotocol/clientInfo': {name: 'dsh-mcp-events', version: '0.5.0-dev.1'},
+      'io.modelcontextprotocol/clientInfo': {name: 'dsh-mcp-events', version: '0.5.0-dev.2'},
       'io.modelcontextprotocol/clientCapabilities': {extensions: {[extension]: {}}},
     };
     const deadline = AbortSignal.timeout(requestTimeout);
@@ -138,7 +150,7 @@ export function eventsClient(endpoint, options = {}) {
     if (stream && response.ok && response.headers.get('content-type')?.startsWith('text/event-stream')) return readStream(response,id,stream,McpError);
     const answer = parseReply(await boundedText(response), response.headers.get('content-type') ?? '', id);
     if (!record(answer) || answer.jsonrpc !== '2.0' || answer.id !== id) throw new McpError('UNMATCHED_JSON_RPC_RESPONSE');
-    if (record(answer.error) && Number.isInteger(answer.error.code)) throw new McpError(answer.error.code);
+    if (record(answer.error) && Number.isInteger(answer.error.code)) throw new McpError(method==='events/poll' && catalogChange(answer.error) ? 'EVENT_CATALOG_CHANGED' : answer.error.code);
     if (!response.ok || !record(answer.result)) throw new McpError(`HTTP_${response.status}`);
     return answer.result;
   }
@@ -184,7 +196,7 @@ export function eventsClient(endpoint, options = {}) {
       try {
         await request('events/stream',{name:d.name,arguments:args,cursor,heartbeatMs:15000},
           AbortSignal.any([signal,stop.signal]),eventHeaders(d,args),(method,p)=>{
-            if(method==='notifications/events/terminated')throw new McpError('EVENT_TERMINATED');
+            if(method==='notifications/events/terminated')throw termination(p.error);
             if(method==='notifications/events/active'){
               if(!Number.isSafeInteger(p.heartbeatMs)||p.heartbeatMs<1||p.heartbeatMs>715827882||typeof p.truncated!=='boolean')throw new McpError('INVALID_STREAM');
               interval=p.heartbeatMs;
@@ -202,11 +214,11 @@ export function eventsClient(endpoint, options = {}) {
     },
     async poll(descriptor, args, cursor, signal) {
       const result = await request('events/poll', {name: descriptor.name, arguments: args, cursor, maxEvents: maxPollEvents}, signal, eventHeaders(descriptor, args));
+      result.cursor ??= null;
       const validCursor = result.cursor === null || (typeof result.cursor === 'string' && Buffer.byteLength(result.cursor) <= 128 * 1024);
       if (result.resultType !== 'complete' || !Array.isArray(result.events) || result.events.length > maxPollEvents || !validCursor || typeof result.truncated !== 'boolean' || typeof result.hasMore !== 'boolean' || !Number.isSafeInteger(result.nextPollMs) || result.nextPollMs < 0 || result.nextPollMs > 2_147_483_647) {
         throw new McpError('INVALID_POLL_RESULT');
       }
-      if (result.hasMore && (result.cursor === cursor || result.cursor === null)) throw new McpError('NON_ADVANCING_CURSOR');
       for (const event of result.events) validateOccurrence(event,descriptor.name);
       return result;
     },

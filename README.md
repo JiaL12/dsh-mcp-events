@@ -21,7 +21,7 @@ From the source directory, run the following in PowerShell. The script builds a 
 ```powershell
 .\scripts\install.ps1
 # With a prebuilt archive (no npm pack step)
-.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.5.0-dev.1.tgz
+.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.5.0-dev.2.tgz
 ```
 
 Open Desktop once to initialize its profile. After its tasks finish, fully quit Desktop before installing. Installation defaults to the Desktop profile and enables zero subscriptions. To trial an isolated profile, open a fresh shell, set `DSH_HOME` to a new directory and add `-Profile sdk`. The SDK profile initializes automatically. A new Desktop home needs the Desktop initialization step.
@@ -36,3 +36,5 @@ Open Desktop once to initialize its profile. After its tasks finish, fully quit 
 Trusted host code can inspect `ctx.get('dshMcpEvents').status()`, or pause/resume a rule with `cancel(id)` and `resume(id)`. Cancellation survives restart. Change the rule ID when changing authorization. To uninstall, remove its configuration entry and use the bundled CLI to run `dsh plugin --profile desktop remove dsh-mcp-events`. The private SQLite file retains its history. See [architecture and recovery](docs/ARCHITECTURE.md) and the [local demo](docs/DEMO.md). Run `npm test` with Node 24 for regression tests.
 
 V0.4 introduced schema-based Poll arguments, filtered field mapping and event preview. [Configuration and examples](docs/GENERIC.md)
+
+[Advanced event scheduling](docs/SCHEDULING.md) covers optional grouping, quiet windows, Session priority, expiry and database upgrades.

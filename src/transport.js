@@ -34,13 +34,14 @@ export async function acquire(state,{client,secret,preference,store,note,errorCo
         }
         function commit(result,deliveryIds=[]){
           signal.throwIfAborted();
-          if(result.cursor!==null && (typeof result.cursor!=='string'||Buffer.byteLength(result.cursor)>131072))throw new McpError('INVALID_CURSOR');
+          const checkpoint=result.cursor??null;
+          if(checkpoint!==null && (typeof checkpoint!=='string'||Buffer.byteLength(checkpoint)>131072))throw new McpError('INVALID_CURSOR');
           const batch=result.events.map(event=>{
             validateOccurrence(event,route.event);
             const projected=selectedData(route,descriptor,event.data);
-            return {key:createHash('sha256').update(event.eventId).digest('hex'),...projected,rejection:projected.rejection??(!route.wake?'observe-only':undefined)};
+            return {key:createHash('sha256').update(event.eventId).digest('hex'),timestamp:event.timestamp,...projected,rejection:projected.rejection??(!route.wake?'observe-only':undefined)};
           });
-          const saved=store.accept(route.id,cursor(),result.cursor,batch,result.truncated,
+          const saved=store.accept(route.id,cursor(),checkpoint,batch,result.truncated,
             {deliveryIds,firstCheckpoint,controlOnly:result.controlOnly,terminate:result.terminate});
           if(!result.controlOnly)firstCheckpoint=false;
           if(batch.length||result.truncated)note(state,'ingress-committed',{...saved,gap:!!result.truncated});
@@ -54,11 +55,14 @@ export async function acquire(state,{client,secret,preference,store,note,errorCo
           await webhook({route:{...route,webhook:preference.webhook},descriptor,client,signal,secret,commit,cursor,notice,ready:connected});
           continue;
         }
-        const result=await client.poll(descriptor,route.args,cursor(),signal);
+        const prior=cursor();
+        const result=await client.poll(descriptor,route.args,prior,signal);
         const resultState=commit(result);
         state.polls++;connected();
-        nextPoll=Date.now()+Math.max(route.pollFloorMs,result.hasMore ? 0 : result.nextPollMs);
-        if (resultState.added) continue;
+        const advanced=result.cursor!==null && prior!==result.cursor;
+        if(result.hasMore && !advanced)notice('NON_ADVANCING_CURSOR');
+        nextPoll=Date.now()+(result.hasMore && advanced ? 0 : Math.max(route.pollFloorMs,result.nextPollMs));
+        if (result.hasMore || resultState.added) continue;
       } catch (error) {
         if (signal.aborted) break;
         const code=errorCode(error);

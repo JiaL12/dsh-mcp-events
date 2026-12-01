@@ -57,3 +57,11 @@ The demo launches the official server on loopback, receives clock ticks, kills a
 - [Everything Server features](https://github.com/modelcontextprotocol/servers/blob/main/src/everything/docs/features.md)
 - [Hookdeck MCP Events Bridge](https://github.com/hookdeck/mcp-events-bridge)
 - [pi-mcp-events](https://github.com/pratikgajjar/pi-mcp-events)
+
+## Beta interoperability audit
+
+The Beta Cursor Lifecycle section makes an omitted cursor equivalent to null on requests, replies and delivery envelopes. Poll pages, active/heartbeat/event Push frames, midstream active gaps, Webhook subscribe/refresh results, business deliveries and gap controls all accept it. A null watermark clears a prior resumable position. The next connection starts from now. Cursor strings stay opaque. Catalog pagination uses the separate core field `nextCursor`.
+
+An occurrence requires object-valued data. Backlog pages with an advancing cursor drain immediately. A missing or repeated watermark on a backlog page preserves its events and applies the polling floor to avoid spinning. A finite Webhook grant can be shorter than 100 ms; an elapsed grant is unusable. The client requests a finite TTL, so a no-expiry grant is invalid for this request. Structured termination errors for a removed event or replaced schema trigger rediscovery and policy validation; revocation blocks the route. A malformed termination cannot disable a route.
+
+Scope: Streamable HTTP, bounded JSON/SSE, HMAC-v1 Webhooks. Push gaps use a fresh active frame. Webhook delivery timestamps can arrive out of order and never order local admission. No stdio transport, asymmetric signer, automatic catalog-change listener, optional replay age bound or general JSON Schema evaluator is provided. Unrecognized projection schemas fail closed. Resource caps and locally authorized credential, receiver and field restrictions still apply.

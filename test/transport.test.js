@@ -42,7 +42,7 @@ test('authenticated webhook challenge, renewal, raw-byte signature, isolation an
       const response=await post(nonce,{type:'verification',challenge:nonce});assert.deepEqual(await response.json(),{challenge:nonce});
       assert.equal((await post('repeat_'+nonce,{type:'verification',challenge:nonce})).status,409);
       challenges.push(nonce);grants.push(params.cursor);
-      result={id:'sub1',refreshBefore:new Date(Date.now()+700).toISOString(),cursor:params.cursor,truncated:false};
+      result={id:'sub1',refreshBefore:new Date(Date.now()+(grants.length===1?90:700)).toISOString(),...(grants.length===1?{}:{cursor:params.cursor}),truncated:false};
     }
     if(method==='events/unsubscribe'){unsub++;result={};}
     return Response.json({jsonrpc:'2.0',id,result:{resultType:'complete',...result}});
@@ -64,6 +64,14 @@ test('authenticated webhook challenge, renewal, raw-byte signature, isolation an
   assert.equal((await post('gap',{type:'gap',cursor:'2'})).status,200);
   assert.deepEqual([row().cursor,row().recent.length,row().gaps],['2',1,1]);
   await until(()=>row().queue.delivered===1);assert.equal(sent.length,1);
+  assert.equal((await post('malformed-end',{type:'terminated'})).status,400);
+  const {cursor:omitted,...withoutCursor}=event;
+  assert.equal((await post('msg2',{...withoutCursor,eventId:'two'})).status,200);
+  assert.equal(row().cursor,null);
+  assert.equal((await post('gap2',{type:'gap'})).status,200);
+  assert.equal(row().gaps,2);
+  assert.equal((await post('invalid',{...event,cursor:17})).status,503);
+  assert.equal(row().recent.length,2);
   assert(await host.cancel('lab'));assert.equal(unsub,2);
   await assert.rejects(post('after',event));
 });
