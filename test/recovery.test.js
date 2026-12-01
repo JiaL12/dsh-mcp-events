@@ -1,0 +1,150 @@
+import assert from 'node:assert/strict';
+import {mkdtempSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import test from 'node:test';
+import {setTimeout as sleep} from 'node:timers/promises';
+import {start} from '../src/index.js';
+import {extension} from '../src/mcp.js';
+import {projectIssue} from '../src/issue.js';
+
+const repository='demo/repo';
+const raw={event:'issues',action:'opened',repository,number:9,labels:['bug','RAW-ISSUE'],title:'RAW-ISSUE',body:'RAW-ISSUE',url:'https://example.invalid',sessionId:'wrong'};
+const descriptor={name:'github.issues',delivery:['poll'],inputSchema:{type:'object'}};
+function config() {
+  const folder=mkdtempSync(join(tmpdir(),'mcp-events-'));
+  return {statePath:join(folder,'events.sqlite'),subscriptions:[{id:'issue',endpoint:'http://127.0.0.1:3005/mcp',event:descriptor.name,sessionId:'target',workspace:mkdtempSync(join(folder,'work-')),sandboxMode:'workspace-write',wake:true,instruction:'Diagnose from authorized local evidence.',minimumWakeIntervalMs:1000,bearerRef:'BRIDGE_MCP_SECRET',arguments:{repository,actions:['opened']},issue:{repository,labels:['bug']}}]};
+}
+function host(value, {idle=true,history=[],queued=[],flush=true}={}) {
+  const {workspace}=value.subscriptions[0];
+  const sends=[];
+  const agent={status:idle?'idle':'running',session:{id:'target',header:{cwd:workspace},snapshotEvents:()=>history},inbox:{nextTurn:queued,remove(id){queued.splice(queued.findIndex(message=>message.id===id),1);}},
+    followup(message){sends.push(message);history.push({type:'user/message',data:message});},whenIdle:async()=>{}};
+  const ctx={get:name=>name==='credentials'?{resolve:async()=>({value:'local-test-token'})}:undefined,
+    agents:{get:id=>id==='target'?agent:undefined,withoutInitiator:callback=>callback()},sessions:{flush:async()=>flush},sandboxPolicy:{resolve:()=>({mode:'workspace-write',workspaceRoot:workspace})}};
+  return {ctx,sends,history};
+}
+function transport({failOnce=false}={}) {
+  const requests=[];
+  async function fetch(url,init) {
+    assert.equal(init.headers.authorization,'Bearer local-test-token');
+    assert.equal(init.redirect,'error');
+    const q=JSON.parse(init.body);
+    requests.push({method:q.method,cursor:q.params.cursor});
+    if (failOnce && requests.length===1) return new Response('',{status:503,headers:{'retry-after':'1'}});
+    let result;
+    if (q.method==='server/discover') result={capabilities:{extensions:{[extension]:{}}}};
+    else if(q.method==='events/list')result={events:[descriptor]};
+    else result={events:q.params.cursor===null?[]:[{name:descriptor.name,eventId:'replay-a',timestamp:'2026-12-01T14:00:00Z',data:raw}],cursor:'a',nextPollMs:1000,truncated:false,hasMore:false};
+    return Response.json({jsonrpc:'2.0',id:q.id,result:{resultType:'complete',...result}});
+  }
+  return {requests,fetch};
+}
+async function until(check) {for(let i=0;i<320;i++){if(check())return;await sleep(25);}throw new Error('condition timeout');}
+
+test('reconnect, authenticated polling and replay deliver only allowlisted Issue facts', async t=>{
+  const c=config();const h=host(c);const server=transport({failOnce:true});
+  const controller=start(h.ctx,c,server);t.after(()=>controller.dispose());
+  await until(()=>controller.status().audit.some(event=>event.duplicates>0));
+  const status=controller.status();
+  assert(status.audit.some(event=>event.code==='HTTP_503'));
+  assert.equal(status.subscriptions[0].queue.delivered,1);
+  assert.equal(h.sends.length,1);
+  assert.doesNotMatch(JSON.stringify(h.sends[0]),/RAW-ISSUE|example\.invalid/);
+  assert.deepEqual(projectIssue(raw,{repository,labels:['bug']}),{repository,action:'opened',number:9,labels:['bug']});
+  assert.equal(projectIssue({...raw,repository:'wrong/repo'},{repository,labels:[]}),null);
+});
+
+test('cancel survives a restart and explicit resume drains the retained queue', async t=>{
+  const c=config();const busy=host(c,{idle:false});const server=transport();
+  let controller=start(busy.ctx,c,server);t.after(()=>controller.dispose());
+  await until(()=>controller.status().subscriptions[0].queue.pending===1);
+  await controller.cancel('issue');await controller.dispose();
+  const target=host(c);const fresh=transport();
+  controller=start(target.ctx,c,fresh);
+  assert.equal(controller.status().subscriptions[0].status,'cancelled');
+  assert.equal(controller.status().subscriptions[0].queue.pending,1);
+  await sleep(300);
+  assert.equal(fresh.requests.length,0);
+  assert.equal(target.sends.length,0);
+  assert(await controller.resume('issue'));
+  await until(()=>controller.status().subscriptions[0].queue.delivered===1);
+  assert.equal(target.sends.length,1);
+});
+
+test('dispatching recovery reconciles persisted native evidence and otherwise reuses its id', async t=>{
+  const c=config();const first=host(c,{flush:false});
+  let controller=start(first.ctx,c,transport());t.after(()=>controller.dispose());
+  await until(()=>controller.status().subscriptions[0].queue.dispatching===1 && first.sends.length===1);
+  await controller.dispose();
+  const preservedId=first.sends[0].id;
+  const stillUnavailable=host(c,{flush:false});
+  controller=start(stillUnavailable.ctx,c,transport());
+  await until(()=>stillUnavailable.sends.length===1);
+  assert.equal(stillUnavailable.sends[0].id,preservedId);
+  await controller.dispose();
+  const restored=host(c,{history:stillUnavailable.history});
+  controller=start(restored.ctx,c,transport());
+  await until(()=>controller.status().subscriptions[0].queue.delivered===1);
+  assert.equal(restored.sends.length,0);
+  const recent=controller.status().subscriptions[0].recent;
+  assert.equal(recent[0].attempts,2);
+});
+
+test('restored native inbox wakes once with the already queued message identity', async t=>{
+  const c=config();const first=host(c,{flush:false});
+  let controller=start(first.ctx,c,transport());t.after(()=>controller.dispose());
+  await until(()=>first.sends.length===1);
+  await controller.dispose();
+  const message=first.sends[0];
+  const queued=[message];
+  const restored=host(c,{queued,history:[{type:'agent/inbox/spliced',data:{inserted:[message]}}]});
+  controller=start(restored.ctx,c,transport());
+  await until(()=>controller.status().subscriptions[0].queue.delivered===1);
+  assert.deepEqual(queued,[]);
+  assert.deepEqual(restored.sends.map(item=>item.id),[message.id]);
+});
+
+test('a late HTTP response after cancellation cannot advance the cursor or enqueue work', async t=>{
+  const c=config();const h=host(c);const server=transport();
+  let entered=false, release;
+  const gate=new Promise(resolve=>{release=resolve;});
+  async function fetch(url,init) {
+    const request=JSON.parse(init.body);
+    if(request.method==='events/poll' && request.params.cursor!==null){entered=true;await gate;}
+    return server.fetch(url,init);
+  }
+  const controller=start(h.ctx,c,{fetch});t.after(()=>controller.dispose());
+  await until(()=>entered);
+  const stopped=controller.cancel('issue');
+  release();
+  await stopped;
+  assert.equal(controller.status().subscriptions[0].cursor,'a');
+  assert.equal(controller.status().subscriptions[0].queue.pending,0);
+  assert.equal(h.sends.length,0);
+});
+
+test('concurrent resume starts one worker; disposal aborts the only in-flight request',async t=>{
+ const c=config(), h=host(c), server=transport();
+ let calls=0,aborted=0;
+ const controller=start(h.ctx,c,{fetch:async(url,init)=>{
+   ++calls;
+   return new Promise((_,reject)=>init.signal.addEventListener('abort',()=>{++aborted;reject(init.signal.reason);},{once:true}));
+ }});
+ t.after(()=>controller.dispose());
+ await until(()=>calls===1);await controller.cancel('issue');
+ assert.deepEqual(await Promise.all([controller.resume('issue'),controller.resume('issue')]),[true,false]);
+ await until(()=>calls===2);await controller.dispose();assert.equal(aborted,2);
+});
+
+test('flushed queued input stays dispatching until the native user message is consumed',async t=>{
+ const c=config(), h=host(c), agent=h.ctx.agents.get('target');
+ const queue=[];
+ agent.inbox.nextTurn=queue;
+ agent.followup=m=>{queue.push(m);h.sends.push(m);h.history.push({type:'agent/inbox/spliced',data:{inserted:[m]}});};
+ const controller=start(h.ctx,c,transport());t.after(()=>controller.dispose());
+ await until(()=>queue.length===1);
+ await sleep(550);assert.equal(h.sends.length,1);assert.equal(controller.status().subscriptions[0].queue.dispatching,1);
+ h.history.push({type:'user/message',data:queue.shift()});await until(()=>controller.status().subscriptions[0].queue.delivered===1);
+});
+

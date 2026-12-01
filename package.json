@@ -1,0 +1,48 @@
+{
+  "name": "dsh-mcp-events",
+  "version": "0.2.1",
+  "description": "Opt-in MCP Events polling for DeepSeek Harness Sessions",
+  "type": "module",
+  "exports": "./src/index.js",
+  "main": "./src/index.js",
+  "files": [
+    "src",
+    "cordis.patch.yml",
+    "README.md",
+    "README.zh-CN.md",
+    "docs",
+    "scripts",
+    "demo",
+    "test",
+    "SECURITY.md",
+    "LICENSE"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=24",
+    "dsh": "0.2.2-rc.5"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/JiaL12/dsh-mcp-events.git"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "mcp",
+    "mcp-events",
+    "cordis"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "tag": "preview"
+  }
+}

@@ -1,0 +1,174 @@
+export const protocol = '2026-07-28';
+export const extension = 'io.modelcontextprotocol/events';
+const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const maxResponseBytes = 512 * 1024;
+const maxPollEvents = 16;
+
+export class McpError extends Error {
+  constructor(code, retryMs) {
+    super(String(code));
+    this.code = code;
+    this.retryMs = retryMs;
+  }
+}
+
+export function eventEndpoint(value) {
+  const url = new URL(value);
+  const loopback = ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname);
+  if ((url.protocol !== 'https:' && !(loopback && url.protocol === 'http:')) || url.username || url.password || url.hash || url.search || /\/mcp\/.+/i.test(decodeURIComponent(url.pathname))) {
+    throw new Error('Use HTTPS or loopback HTTP without URL credentials or fragments');
+  }
+  return url.href;
+}
+
+function headerValue(value) {
+  const text = String(value);
+  if (/^[\x20-\x7e\t]*$/.test(text) && text === text.trim() && !/^=\?base64\?.*\?=$/.test(text)) return text;
+  return `=?base64?${Buffer.from(text).toString('base64')}?=`;
+}
+
+function routingParameters(schema, path = [], found = new Map()) {
+  if (!record(schema) || path.length > 16) throw new McpError('INVALID_EVENT_SCHEMA');
+  if (Object.hasOwn(schema, 'x-mcp-header')) {
+    const header = schema['x-mcp-header'];
+    if (!path.length || typeof header !== 'string' || !/^[a-z0-9-]+$/i.test(header) || header.length > 80 || !['string', 'integer', 'boolean'].includes(schema.type) || found.has(header.toLowerCase())) {
+      throw new McpError('INVALID_EVENT_HEADER');
+    }
+    found.set(header.toLowerCase(), {path, type: schema.type});
+  }
+  if (record(schema.properties)) {
+    for (const [key, child] of Object.entries(schema.properties)) routingParameters(child, [...path, key], found);
+  }
+  return found;
+}
+
+function eventHeaders(descriptor, args) {
+  const values = {};
+  for (const [header, item] of descriptor.routing) {
+    const value = item.path.reduce((value, key) => record(value) && Object.hasOwn(value, key) ? value[key] : undefined, args);
+    if (value === undefined || value === null) continue;
+    const valid = item.type === 'integer' ? Number.isSafeInteger(value) : typeof value === item.type;
+    if (!valid) throw new McpError('INVALID_HEADER_ARGUMENT');
+    values[`Mcp-Param-${header}`] = headerValue(value);
+  }
+  return values;
+}
+
+async function boundedText(response) {
+  if (!response.body) throw new McpError('MISSING_RESPONSE_BODY');
+  const body = [];
+  let length = 0;
+  for await (const chunk of response.body) {
+    length += chunk.byteLength;
+    if (length > maxResponseBytes) throw new McpError('RESPONSE_TOO_LARGE');
+    body.push(chunk);
+  }
+  return Buffer.concat(body).toString('utf8');
+}
+
+function parseReply(text, type, id) {
+  try {
+    if (type.startsWith('application/json')) return JSON.parse(text);
+    if (type.startsWith('text/event-stream')) {
+      for (const block of text.split(/\r?\n\r?\n/)) {
+        const data = block.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => line.slice(5).replace(/^ /, '')).join('\n');
+        if (!data) continue;
+        const message = JSON.parse(data);
+        if (message.id === id) return message;
+      }
+    }
+  } catch {
+    throw new McpError('INVALID_JSON_RPC_RESPONSE');
+  }
+  throw new McpError('UNSUPPORTED_RESPONSE_TYPE');
+}
+
+export function eventsClient(endpoint, options = {}) {
+  const url = eventEndpoint(endpoint);
+  const fetchImpl = options.fetch ?? globalThis.fetch;
+  const requestTimeout = options.timeoutMs ?? 10_000;
+  let serial = 0;
+  async function request(method, params, signal, extra = {}) {
+    const id = ++serial;
+    const metadata = {
+      'io.modelcontextprotocol/protocolVersion': protocol,
+      'io.modelcontextprotocol/clientInfo': {name: 'dsh-mcp-events', version: '0.2.1'},
+      'io.modelcontextprotocol/clientCapabilities': {extensions: {[extension]: {}}},
+    };
+    const deadline = AbortSignal.timeout(requestTimeout);
+    const active = signal ? AbortSignal.any([signal, deadline]) : deadline;
+    const headers = {'content-type': 'application/json', accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': protocol, 'Mcp-Method': method, ...extra};
+    if (params.name !== undefined) headers['Mcp-Name'] = headerValue(params.name);
+    if (options.token) {
+      active.throwIfAborted();
+      let onAbort;
+      const cancelled = new Promise((_, reject) => {
+        onAbort = () => reject(active.reason);
+        active.addEventListener('abort', onAbort, {once:true});
+      });
+      let token;
+      try { token = await Promise.race([options.token(), cancelled]); }
+      finally { active.removeEventListener('abort', onAbort); }
+      active.throwIfAborted();
+      if (typeof token !== 'string' || !/^[A-Za-z0-9._~+\/=-]{1,8192}$/.test(token)) throw new McpError('MISSING_OR_INVALID_BEARER');
+      headers.authorization = `Bearer ${token}`;
+    }
+    const response = await fetchImpl(url, {
+      method: 'POST', redirect: 'error', signal: active, headers,
+      body: JSON.stringify({jsonrpc: '2.0', id, method, params: {...params, _meta: metadata}}),
+    });
+    if ([401,403,429,502,503,504].includes(response.status)) {
+      await response.body?.cancel();
+      const header = response.headers.get('retry-after');
+      const wait = header && /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header ?? '') - Date.now();
+      throw new McpError(`HTTP_${response.status}`, Number.isFinite(wait) ? Math.max(0,Math.min(2_147_483_647,wait)) : undefined);
+    }
+    const answer = parseReply(await boundedText(response), response.headers.get('content-type') ?? '', id);
+    if (!record(answer) || answer.jsonrpc !== '2.0' || answer.id !== id) throw new McpError('UNMATCHED_JSON_RPC_RESPONSE');
+    if (record(answer.error) && Number.isInteger(answer.error.code)) throw new McpError(answer.error.code);
+    if (!response.ok || !record(answer.result)) throw new McpError(`HTTP_${response.status}`);
+    return answer.result;
+  }
+
+  return {
+    async discover(signal, rejected = () => {}) {
+      const discover = await request('server/discover', {}, signal);
+      if (!record(discover.capabilities?.extensions?.[extension])) throw new McpError('EVENTS_NOT_ADVERTISED');
+      const catalog = new Map();
+      const pages = new Set();
+      let cursor;
+      for (let page = 0; page < 32; page++) {
+        const result = await request('events/list', cursor === undefined ? {} : {cursor}, signal);
+        if (result.resultType !== 'complete' || !Array.isArray(result.events)) throw new McpError('INVALID_EVENT_CATALOG');
+        for (const event of result.events) {
+          if (!record(event) || typeof event.name !== 'string' || !event.name.length || event.name.length > 256 || !Array.isArray(event.delivery)) throw new McpError('INVALID_EVENT_DESCRIPTOR');
+          if (catalog.has(event.name)) throw new McpError('DUPLICATE_EVENT_DESCRIPTOR');
+          try {
+            catalog.set(event.name, {name: event.name, delivery: event.delivery, routing: routingParameters(event.inputSchema)});
+          } catch (error) {
+            rejected(error instanceof McpError ? error.code : 'INVALID_EVENT_SCHEMA');
+          }
+        }
+        if (result.nextCursor === undefined) return catalog;
+        cursor = result.nextCursor;
+        if (typeof cursor !== 'string' || cursor.length > 4096 || pages.has(cursor)) throw new McpError('INVALID_CATALOG_CURSOR');
+        pages.add(cursor);
+      }
+      throw new McpError('CATALOG_PAGE_LIMIT');
+    },
+    async poll(descriptor, args, cursor, signal) {
+      const result = await request('events/poll', {name: descriptor.name, arguments: args, cursor, maxEvents: maxPollEvents}, signal, eventHeaders(descriptor, args));
+      const validCursor = result.cursor === null || (typeof result.cursor === 'string' && Buffer.byteLength(result.cursor) <= 128 * 1024);
+      if (result.resultType !== 'complete' || !Array.isArray(result.events) || result.events.length > maxPollEvents || !validCursor || typeof result.truncated !== 'boolean' || typeof result.hasMore !== 'boolean' || !Number.isSafeInteger(result.nextPollMs) || result.nextPollMs < 0 || result.nextPollMs > 2_147_483_647) {
+        throw new McpError('INVALID_POLL_RESULT');
+      }
+      if (result.hasMore && (result.cursor === cursor || result.cursor === null)) throw new McpError('NON_ADVANCING_CURSOR');
+      for (const event of result.events) {
+        if (!record(event) || event.name !== descriptor.name || typeof event.eventId !== 'string' || event.eventId.length === 0 || event.eventId.length > 1024 || typeof event.timestamp !== 'string' || event.timestamp.length > 64 || !Number.isFinite(Date.parse(event.timestamp)) || !Object.hasOwn(event, 'data')) {
+          throw new McpError('INVALID_EVENT_OCCURRENCE');
+        }
+      }
+      return result;
+    },
+  };
+}

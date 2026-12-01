@@ -1,0 +1,116 @@
+import {randomUUID} from 'node:crypto';
+import {existsSync, lstatSync, mkdirSync, realpathSync} from 'node:fs';
+import {dirname, isAbsolute, relative, resolve, sep} from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
+
+const canonical = value => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object'
+  ? Object.fromEntries(Object.keys(value).sort().map(key => [key,canonical(value[key])])) : value;
+
+function checkStateLocation(file, workspaces) {
+  // Resolve the existing ancestry before creating anything in a writable Session.
+  let parent = dirname(file);
+  while (!existsSync(parent)) {
+    const next = dirname(parent);
+    if (next === parent) throw new Error('State directory has no accessible local root');
+    parent = next;
+  }
+  const physical = resolve(realpathSync.native(parent), relative(parent, file));
+  for (const workspace of workspaces) {
+    const path = relative(workspace, physical);
+    if (!path || (!isAbsolute(path) && path !== '..' && !path.startsWith('..' + sep))) {
+      throw new Error('Keep the state database outside authorized Session workspaces');
+    }
+  }
+  for (const suffix of ['', '-journal', '-wal', '-shm']) {
+    const info = lstatSync(file + suffix, {throwIfNoEntry:false});
+    if (info && (!info.isFile() || info.nlink !== 1)) throw new Error('State files must be regular files with a single link');
+  }
+}
+export function openStore(file, workspaces = []) {
+  if (!isAbsolute(file) || file.startsWith('\\\\')) throw new Error('State file must be an absolute local path');
+  if (process.platform === 'win32' && (!/^[a-z]:[\\/]/i.test(file) || file.slice(2).includes(':'))) {
+    throw new Error('Use a local drive path for the state file');
+  }
+  checkStateLocation(file, workspaces);
+  mkdirSync(dirname(file), {recursive:true, mode:0o700});
+  const db = new DatabaseSync(file);
+  const exec = sql => db.exec(sql);
+  const transaction = work => {
+    exec('BEGIN IMMEDIATE');
+    try { const result = work(); exec('COMMIT'); return result; }
+    catch (error) { exec('ROLLBACK'); throw error; }
+  };
+  try {
+    exec('PRAGMA busy_timeout=800; PRAGMA locking_mode=EXCLUSIVE; PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON');
+    const version = db.prepare('PRAGMA user_version').get().user_version;
+    if (version !== 0 && version !== 1) throw new Error('Unsupported queue database version');
+    transaction(() => exec(`
+      CREATE TABLE IF NOT EXISTS subscriptions (
+        id TEXT PRIMARY KEY, config TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+        cursor TEXT, cursor_gaps INTEGER NOT NULL DEFAULT 0, last_wake INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE IF NOT EXISTS events (
+        seq INTEGER PRIMARY KEY, subscription TEXT NOT NULL REFERENCES subscriptions(id),
+        key TEXT NOT NULL, data TEXT NOT NULL, received_at TEXT NOT NULL, message_id TEXT NOT NULL UNIQUE,
+        state TEXT NOT NULL CHECK(state IN ('pending','dispatching','delivered','rejected')),
+        attempts INTEGER NOT NULL DEFAULT 0, reason TEXT, UNIQUE(subscription,key)
+      );
+      CREATE INDEX IF NOT EXISTS events_queue ON events(subscription,state,seq);
+      PRAGMA user_version=1;
+    `));
+  } catch (error) {db.close(); throw error;}
+
+  const statement = sql => db.prepare(sql);
+  const lookup = statement('SELECT * FROM subscriptions WHERE id=?');
+  const insert = statement("INSERT INTO events(subscription,key,data,received_at,message_id,state) VALUES(?,?,?,?,?,?) ON CONFLICT(subscription,key) DO NOTHING");
+  const queue = statement("SELECT * FROM events WHERE subscription=? AND state IN ('pending','dispatching') ORDER BY seq LIMIT 1");
+  return {
+    register(route) {
+      const config = JSON.stringify(canonical(route));
+      transaction(() => {
+        const row = lookup.get(route.id);
+        if (row && row.config !== config) throw new Error(`Subscription ${route.id} changed; use a new id to authorize a different route`);
+        if (!row) statement('INSERT INTO subscriptions(id,config) VALUES(?,?)').run(route.id,config);
+      });
+    },
+    subscription(id) {return lookup.get(id);},
+    setEnabled(id, enabled) {statement('UPDATE subscriptions SET enabled=? WHERE id=?').run(Number(enabled),id);},
+    accept(id, expectedCursor, nextCursor, batch, truncated = false) {
+      if (nextCursor !== null && typeof nextCursor !== 'string') throw new Error('INVALID_CURSOR');
+      return transaction(() => {
+        const route = lookup.get(id);
+        if (!route?.enabled || route.cursor !== expectedCursor) throw new Error('CURSOR_OR_AUTH_CHANGED');
+        let added = 0;
+        for (const item of batch) {
+          const insertResult = insert.run(id,item.key,JSON.stringify(item.data ?? {}),new Date().toISOString(),randomUUID(),item.rejection ? 'rejected' : 'pending');
+          if (insertResult.changes && item.rejection) statement('UPDATE events SET reason=? WHERE subscription=? AND key=?').run(item.rejection,id,item.key);
+          added += Number(insertResult.changes);
+        }
+        const open = statement("SELECT count(*) AS count FROM events WHERE subscription=? AND state IN ('pending','dispatching')").get(id).count;
+        if (open > 1000) throw new Error('QUEUE_CAPACITY');
+        statement('UPDATE subscriptions SET cursor=?, cursor_gaps=cursor_gaps+? WHERE id=?').run(nextCursor,Number(truncated),id);
+        return {added, duplicates:batch.length-added};
+      });
+    },
+    next(id) {return queue.get(id);},
+    begin(id, key) {
+      transaction(() => {
+        if (!lookup.get(id)?.enabled) throw new Error('CANCELLED');
+        const changed = statement("UPDATE events SET state='dispatching', attempts=attempts+1, reason=NULL WHERE subscription=? AND key=? AND state IN ('pending','dispatching')").run(id,key);
+        if (!changed.changes) throw new Error('EVENT_NOT_PENDING');
+        statement('UPDATE subscriptions SET last_wake=? WHERE id=?').run(Date.now(),id);
+      });
+    },
+    finish(id,key,state,reason = null) {
+      if (!['delivered','rejected'].includes(state)) throw new Error('Invalid terminal state');
+      statement("UPDATE events SET state=?,reason=? WHERE subscription=? AND key=? AND state IN ('pending','dispatching')").run(state,reason,id,key);
+    },
+    summary(id) {
+      const totals = {pending:0,dispatching:0,delivered:0,rejected:0};
+      for (const row of statement('SELECT state,count(*) AS count FROM events WHERE subscription=? GROUP BY state').iterate(id)) totals[row.state]=row.count;
+      return totals;
+    },
+    history(id, limit = 40) {return statement('SELECT key, state, attempts, message_id, reason FROM events WHERE subscription=? ORDER BY seq DESC LIMIT ?').all(id,limit).reverse();},
+    close() {db.close();},
+  };
+}
