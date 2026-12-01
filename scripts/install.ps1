@@ -25,7 +25,7 @@ if($Profile -eq 'desktop'){
   if($LASTEXITCODE){throw 'Desktop package list failed'}
   $profileInfo=@(($listing -join [Environment]::NewLine) | ConvertFrom-Json)[0]
   $manifest=Get-Content -Raw -LiteralPath (Join-Path $profileInfo.path 'package.json') | ConvertFrom-Json
-  if($profileInfo.dependencies.'dsh-mcp-events'.version -ne '0.5.0-dev.2' -or 'dsh-mcp-events' -notin $manifest.dsh.profile.bundles){throw 'Desktop bundle registration failed'}
+  if($profileInfo.dependencies.'dsh-mcp-events'.version -ne '0.6.0-dev.1' -or 'dsh-mcp-events' -notin $manifest.dsh.profile.bundles){throw 'Desktop bundle registration failed'}
 }else{
   $tree=& $cli --profile sdk --dump-config
   if($LASTEXITCODE -or !($tree -match 'name: [''"]?dsh-mcp-events')){throw 'SDK profile did not compose the bundle'}

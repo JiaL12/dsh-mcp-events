@@ -18,7 +18,8 @@ export const scheduleSchema = `
     priority INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS scheduled_members ON scheduled(leader,seq);
-  CREATE INDEX IF NOT EXISTS scheduled_key ON scheduled(correlation,seq) WHERE seq=leader;
+  CREATE INDEX IF NOT EXISTS scheduled_open_window ON scheduled(correlation,ready) WHERE seq=leader;
+  DROP INDEX IF EXISTS scheduled_key;
 `;
 
 export function scheduler(db) {
@@ -31,12 +32,14 @@ export function scheduler(db) {
   const extend=sql('UPDATE scheduled SET ready=? WHERE seq=?');
   const expire=sql(`UPDATE events AS e SET state='rejected',reason='schedule-expired' WHERE subscription=? AND state='pending'
     AND EXISTS (SELECT 1 FROM scheduled m JOIN scheduled h ON h.seq=m.leader WHERE m.seq=e.seq AND h.expires>0 AND h.expires<=?)`);
+  // Each route has one immutable priority. Scan FIFO within each state by index,
+  // checking recovery first; priority across routes is handled by the Session.
   const queue=sql(`SELECT e.*,t.contract,coalesce(s.priority,0) AS priority FROM events e
     LEFT JOIN scheduled s USING(seq) LEFT JOIN tasks t USING(message_id)
-    WHERE e.subscription=? AND e.state IN ('dispatching','pending') AND (s.seq IS NULL OR s.seq=s.leader)
+    WHERE e.subscription=? AND e.state=? AND (s.seq IS NULL OR s.seq=s.leader)
     AND (e.state='dispatching' OR s.ready IS NULL OR s.ready<=?)
-    ORDER BY (e.state='dispatching') DESC,priority DESC,e.seq LIMIT 1`);
-  const members=sql(`SELECT e.key,e.data,s.source_at FROM scheduled s JOIN events e USING(seq) WHERE s.leader=? ORDER BY e.seq`);
+    ORDER BY e.seq LIMIT 1`);
+  const members=sql(`SELECT e.key,e.data,s.source_at FROM scheduled s JOIN events e USING(seq) WHERE s.leader=? ORDER BY s.seq`);
   return {
     add(id,seq,item,policy,now) {
       const field=item.data?.[policy.by];
@@ -56,7 +59,10 @@ export function scheduler(db) {
       }
       insert.run(seq,leader,correlation,item.timestamp??null,ready,expires,policy.priority);
     },
-    next(id,now,scheduled){if(scheduled)expire.run(id,now);return queue.get(id,now);},
+    next(id,now,expiresMs){
+      if(expiresMs)expire.run(id,now);
+      return queue.get(id,'dispatching',now) ?? queue.get(id,'pending',now);
+    },
     members(seq){return members.all(seq).map(row=>({reference:row.key,timestamp:row.source_at,fields:JSON.parse(row.data)}));},
   };
 }

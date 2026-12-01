@@ -3,6 +3,7 @@ const list = description => ({type:'array',inner:{type:'any',meta:{}},meta:{vola
 const schema = {type:'object',meta:{},dict:{
   connections:list('Operator-approved MCP endpoints and bearer references'),
   subscriptions:list('Operator-approved event routes and task templates'),
+  historyPayloadLimit:{type:'number',meta:{description:'Projected payloads kept per subscription (0 disables cleanup)'}},
   statePath:{type:'string',meta:{}},maxConcurrent:{type:'number',meta:{}},taskTimeoutMs:{type:'number',meta:{}}
 }};
 function describe(node) {

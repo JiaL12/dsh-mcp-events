@@ -1,8 +1,8 @@
 # dsh-mcp-events
 
-V0.5 local developer preview for Desktop 0.2.2-rc.5. Open Plugins → dsh-mcp-events → Included components → dsh-mcp-events. Save a connection and credential reference, discover events, then choose a Session, workspace and sandbox. Subscriptions start in observation mode unless you explicitly authorize a wake and its task. You can authorize creation of a missing Session. Pause preserves the cursor and queued work. History tracks delivery, the native turn outcome and an optional changed-file/required-text check separately.
+V0.6 local developer preview for Desktop 0.2.2-rc.5. Open Plugins → dsh-mcp-events → Included components → dsh-mcp-events. Save a connection and credential reference, discover events, then choose a Session, workspace and sandbox. Subscriptions start in observation mode unless you explicitly authorize a wake and its task. You can authorize creation of a missing Session. Pause preserves the cursor and queued work. History tracks delivery, the native turn outcome and an optional changed-file/required-text check separately.
 
-Dev.4 migrates the queue database. For rollback, stop the plugin and back up the database before upgrading. In-flight jobs retain the verification instructions originally sent to the host. A running Session keeps its slot after observation times out. Jobs sharing a verification file run sequentially.
+V0.6 retains schema version 4 and updates query indexes. For rollback, stop the plugin and back up the database before upgrading. In-flight jobs retain the verification instructions originally sent to the host. A running Session keeps its slot after observation times out. Jobs sharing a verification file run sequentially.
 
 [Poll, Push and opt-in Webhook delivery](docs/TRANSPORTS.md)
 
@@ -21,7 +21,7 @@ From the source directory, run the following in PowerShell. The script builds a 
 ```powershell
 .\scripts\install.ps1
 # With a prebuilt archive (no npm pack step)
-.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.5.0-dev.2.tgz
+.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.6.0-dev.1.tgz
 ```
 
 Open Desktop once to initialize its profile. After its tasks finish, fully quit Desktop before installing. Installation defaults to the Desktop profile and enables zero subscriptions. To trial an isolated profile, open a fresh shell, set `DSH_HOME` to a new directory and add `-Profile sdk`. The SDK profile initializes automatically. A new Desktop home needs the Desktop initialization step.
@@ -38,3 +38,5 @@ Trusted host code can inspect `ctx.get('dshMcpEvents').status()`, or pause/resum
 V0.4 introduced schema-based Poll arguments, filtered field mapping and event preview. [Configuration and examples](docs/GENERIC.md)
 
 [Advanced event scheduling](docs/SCHEDULING.md) covers optional grouping, quiet windows, Session priority, expiry and database upgrades.
+
+[V0.6 reliability measurements and reproduction](docs/V0.6-RELIABILITY.md)

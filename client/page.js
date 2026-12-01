@@ -2,6 +2,7 @@ const React = require('react');
 const h = React.createElement;
 const {useState,useEffect} = React;
 const words = {
+  pruned:['Payload removed by retention policy','已按保留策略清理事件内容'],
   advanced:['Advanced scheduling','高级调度'],by:['Correlation field (mapped name)','关联字段（映射后的名称）'],merge:['Merge matching events','合并关联事件'],debounce:['Quiet window (ms)','去抖窗口（毫秒）'],priority:['Priority (0–9)','优先级（0–9）'],expiry:['Expire after receipt (ms, 0 disables)','收件后过期（毫秒，0 为关闭）'],
   customMapping:['Choose mapped fields','自选映射字段'],mapping:['Fields for the Agent','传给 Agent 的字段'],sample:['Sample event data (JSON)','样本事件数据（JSON）'],preview:['Preview selected data','预览投递数据'],condition:['Filter field','过滤字段'],operand:['Comparison value (JSON)','比较值（JSON）'],alias:['Output name','映射名称'],arguments:['Subscription parameters','订阅参数'],summary:['Discover external events and route them to a Session.','发现外部事件并投递至指定会话。'],
   gap:['Server-reported gaps','服务端报告的缺口'],possibleGap:['Reconnects without replay','无回放能力的重连'],
@@ -164,7 +165,7 @@ function Page({form,t,api}) {
       apply:route=>act(async()=>{await api.validateRoute(route);await save('subscriptions',routes.map(r=>r.id===route.id?route:r));})}):null,
     h('section',null,h('h4',null,t('history'),selected?' · '+selected.id:''),selected?.recent?.length?h('div',{className:'scroll'},h('table',null,
       h('thead',null,h('tr',null,...['received','identity','delivery','task','result','reason'].map(k=>h('th',{key:k},t(k))))),
-      h('tbody',null,...[...selected.recent].reverse().map(row=>h('tr',{key:row.key},h('td',{title:row.key},new Date(row.received_at).toLocaleString()),h('td',{title:row.key},h('details',null,h('summary',null,row.issue_number?'#'+row.issue_number:row.key.slice(0,10)),h('pre',null,JSON.stringify(row.batch_id?{fields:JSON.parse(row.mapped_data),batch:row.batch_id,correlation:row.correlation?JSON.parse(row.correlation):null,sourceTime:row.source_at}:JSON.parse(row.mapped_data??'{}'),null,2)))),
+      h('tbody',null,...[...selected.recent].reverse().map(row=>h('tr',{key:row.key},h('td',{title:row.key},new Date(row.received_at).toLocaleString()),h('td',{title:row.key},h('details',null,h('summary',null,row.issue_number?'#'+row.issue_number:row.key.slice(0,10)),row.mapped_data==='null'?h('small',null,t('pruned')):null,h('pre',null,JSON.stringify(row.batch_id?{fields:JSON.parse(row.mapped_data),batch:row.batch_id,correlation:row.correlation?JSON.parse(row.correlation):null,sourceTime:row.source_at}:JSON.parse(row.mapped_data??'{}'),null,2)))),
         h('td',null,label(row.reason==='observe-only'?'observe-only':row.reason==='handoff-unconfirmed'?'unknown':row.state)),h('td',null,label(row.task)),h('td',{title:row.hash??''},label(row.verification)),h('td',null,[label(row.reason??row.task_reason),...(row.held && row.task!=='tracking'?[t('awaiting-idle')]:[])].join(' · '))))))):h('p',{className:'muted'},t('noHistory'))),
     h('details',{className:'editor'},h('summary',null,t('sourceSetup')),
       ...connections.map(c=>h('div',{key:c.id},h('strong',null,c.id),' · ',h('code',null,c.endpoint))),

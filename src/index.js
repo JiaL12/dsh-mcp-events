@@ -1,8 +1,9 @@
+import {maintainHistory} from './retention.js';
 import {schedulePolicy} from './schedule.js';
 import {acquire} from './transport.js';
 import {webhookConfig} from './webhook.js';
 import {wakeMessage,nativeReceipt,originalContract,receiptContract,observe,admissionBlocker} from './lifecycle.js';
-import {realpathSync, statSync} from 'node:fs';
+import {existsSync, realpathSync, statSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {verificationRule,artifact} from './tasks.js';
 import {mountControls} from './controls.js';
@@ -90,11 +91,17 @@ export function start(ctx, config, options = {}) {
   const preferences=new Map(config.subscriptions.map(r=>[r.id,{transport:r.transport??'auto',webhook:r.webhook && webhookConfig(r.webhook)}]));
   const maxConcurrent = boundedInteger(config.maxConcurrent ?? 2,'maxConcurrent',1,8);
   const timeout = boundedInteger(config.taskTimeoutMs ?? 300000,'taskTimeoutMs',1000,86400000);
+  const historyLimit=boundedInteger(config.historyPayloadLimit??0,'historyPayloadLimit',0,100000);
   const defaultState = join(process.env.DSH_HOME || join(homedir(),'.dsh'),'storages','dsh-mcp-events','events.sqlite');
   const discoveryAbort = new AbortController();
   const resolving = new Map();
-  const store = routes.length ? openStore(config.statePath ?? defaultState, routes.map(route => route.workspace)) : undefined;
-  try { for (const route of routes) store.register(route); }
+  const file=config.statePath??defaultState;
+  const store=(routes.length || (historyLimit && existsSync(file))) ? openStore(file,routes.map(route=>route.workspace)) : undefined;
+  let prune;
+  try {
+    for (const route of routes) store.register(route);
+    if (store && historyLimit) prune=store.retention(historyLimit);
+  }
   catch (error) {store?.close(); throw error;}
   const active = new Map();
   const audit = [];
@@ -179,11 +186,10 @@ export function start(ctx, config, options = {}) {
     return agent && (agent.status!=='idle' || nativeReceipt(agent,claim.message_id).delivery==='queued');
   }
 
-  async function deliver(state) {
+  async function deliver(state, entry=store.next(state.route.id)) {
     const {route} = state;
     const signal = state.abort.signal;
     signal.throwIfAborted();
-    const entry = store.next(route.id);
     if (!entry) return;
     const agent = await target(state,entry.state === 'pending');
     signal.throwIfAborted();
@@ -226,27 +232,76 @@ export function start(ctx, config, options = {}) {
     });
     state.handedOff=message.id;
     note(state,'woken',{key:entry.key,sessionId:route.sessionId,messageId:message.id,recovered});
+    return true;
   }
 
   const scheduledSessions=new Set(routes.filter(r=>r.schedule).map(r=>r.sessionId));
-  const admitting=new Set();
+  const sharedPool=new Set(routes.map(r=>r.sessionId)).size>maxConcurrent;
+  const pool=Symbol('global admission');
+  const admitting=new Set(),activating=new Map();
+
+  function candidates(sessionId) {
+    const sessions=new Map(),overdueBefore=Date.now()-5000;
+    for(const state of active.values()){
+      const route=state.route;
+      if(sessionId!==pool && route.sessionId!==sessionId)continue;
+      if(!state.abort || state.abort.signal.aborted)continue;
+      const subscription=store.subscription(route.id);
+      if(!subscription.enabled)continue;
+      let group=sessions.get(route.sessionId);
+      if(!group){
+        group={id:route.sessionId,lastWake:0,first:Infinity,entries:[]};sessions.set(group.id,group);
+      }
+      group.lastWake=Math.max(group.lastWake,subscription.last_wake);
+      const entry=store.next(route.id);
+      if(!entry)continue;
+      group.first=Math.min(group.first,entry.seq);
+      const since=Math.max(Date.parse(entry.received_at),subscription.last_wake);
+      group.entries.push({state,entry,overdue:since<=overdueBefore?since:Infinity});
+    }
+    // Session service order survives restart; route priorities apply inside a Session.
+    const groups=[...sessions.values()].filter(g=>g.entries.length)
+      .sort((a,b)=>a.lastWake-b.lastWake || a.first-b.first);
+    for(const group of groups)group.entries.sort((a,b)=>
+      a.overdue-b.overdue || b.entry.priority-a.entry.priority || a.entry.seq-b.entry.seq);
+    return groups;
+  }
+
   async function dispatchSession(sessionId) {
-    if(admitting.has(sessionId))return;
-    admitting.add(sessionId);
+    const scope=sharedPool?pool:sessionId;
+    if(admitting.has(scope))return;
+    admitting.add(scope);
     try {
-      const candidates=[];
-      for(const state of active.values()){
-        if(state.route.sessionId!==sessionId || !state.abort || state.abort.signal.aborted || !store.subscription(state.route.id).enabled)continue;
-        const entry=store.next(state.route.id);
-        if(entry)candidates.push({state,entry});
+      const groups=candidates(scope);
+      // Reconcile a queued handoff before offering free slots to fresh work.
+      for(const phase of ['dispatching','pending']){
+        for(const group of groups){
+          if(activating.has(group.id))continue;
+          for(const {state,entry} of group.entries){
+            if(entry.state!==phase || state.abort.signal.aborted || !store.subscription(state.route.id).enabled)continue;
+            if(sharedPool && !ctx.agents.get(group.id)){
+              // Cold loads may take seconds. Do not park every other ready Session
+              // behind one activation, or create new Sessions while all slots are held.
+              if(state.activationFailures>=3 || Date.now()<(state.nextActivation??0))continue;
+              if(phase==='pending' && activating.size>=maxConcurrent){state.waiting='activation-pending';continue;}
+              const blocker=phase==='pending' && admissionBlocker(state.route,store.claims().filter(activeClaim),maxConcurrent);
+              if(blocker){state.waiting=blocker;continue;}
+              const signal=state.abort.signal;
+              const pending=deliver(state,entry).catch(error=>{
+                if(!signal.aborted){state.lastError=errorCode(error);note(state,'delivery-error',{code:state.lastError});}
+              }).finally(()=>activating.delete(group.id));
+              activating.set(group.id,pending);
+              break;
+            }
+            try {
+              if(await deliver(state,entry))break;
+            } catch(error) {
+              if(!state.abort.signal.aborted){state.lastError=errorCode(error);note(state,'delivery-error',{code:state.lastError});}
+            }
+          }
+        }
       }
-      candidates.sort((a,b)=>Number(b.entry.state==='dispatching')-Number(a.entry.state==='dispatching') ||
-        b.entry.priority-a.entry.priority || a.entry.seq-b.entry.seq);
-      for(const {state} of candidates){
-        if(state.abort.signal.aborted || !store.subscription(state.route.id).enabled)continue;
-        await deliver(state);
-      }
-    } finally {admitting.delete(sessionId);}
+    } finally {admitting.delete(scope);}
   }
 
   async function worker(state,paused) {
@@ -257,7 +312,7 @@ export function start(ctx, config, options = {}) {
     async function tasks() {
       while(!signal.aborted){
         state.waiting=undefined;
-        try{await observe(state,observer);if(!paused){if(scheduledSessions.has(route.sessionId))await dispatchSession(route.sessionId);else await deliver(state);}}
+        try{await observe(state,observer);if(!paused && !sharedPool){if(scheduledSessions.has(route.sessionId))await dispatchSession(route.sessionId);else await deliver(state);}}
         catch(error){if(!signal.aborted){state.lastError=errorCode(error);note(state,'delivery-error',{code:state.lastError});}}
         if(paused && !store.held(route.id).length)return;
         try{await sleep(250,undefined,{signal});}catch{return;}
@@ -279,6 +334,20 @@ export function start(ctx, config, options = {}) {
     if (store.subscription(route.id).enabled) spawnWorker(state);
     else if (store.held(route.id).length) spawnWorker(state,true);
   }
+
+  // Only one sweep per service tick when routes compete for a global budget.
+  // Per-route workers still observe native completion and manage their own transport.
+  async function runPool() {
+    const signal=discoveryAbort.signal;
+    while(!signal.aborted){
+      try {await dispatchSession(pool);}
+      catch(error){note({route:{id:'*'}},'pool-error',{code:errorCode(error)});}
+      try {await sleep(250,undefined,{signal});} catch {return;}
+    }
+  }
+  const poolTask=sharedPool && runPool();
+
+  const stopMaintenance=prune && maintainHistory(store.nextHistoryRoute,prune,(id,kind,fields)=>note({route:{id}},kind,fields));
 
   function status() {
     if (final) return structuredClone(final);
@@ -339,9 +408,12 @@ export function start(ctx, config, options = {}) {
   }
   return Object.freeze({status,cancel,resume,discover,describe,validateRoute,validateConnection,dispose() {
     return disposeTask ??= (async () => {
+      stopMaintenance?.();
       discoveryAbort.abort();
       for (const state of active.values()) state.abort?.abort();
       await Promise.all([...active.values()].map(state => state.task));
+      await poolTask;
+      await Promise.all(activating.values());
       try { final={...status(),disposed:true}; }
       finally { store?.close(); }
     })();

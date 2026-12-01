@@ -1,3 +1,4 @@
+import {payloadRetention} from './retention.js';
 import {scheduleSchema,scheduler} from './schedule.js';
 import {randomUUID} from 'node:crypto';
 import {existsSync, lstatSync, mkdirSync, realpathSync} from 'node:fs';
@@ -61,6 +62,7 @@ export function openStore(file, workspaces = []) {
       CREATE INDEX IF NOT EXISTS webhook_expiry ON webhook_receipts(expires);
       CREATE INDEX IF NOT EXISTS events_wakes ON events(subscription) WHERE attempts>0;
       CREATE INDEX IF NOT EXISTS events_queue ON events(subscription,state,seq);
+      CREATE INDEX IF NOT EXISTS events_recent ON events(subscription,seq);
       CREATE TABLE IF NOT EXISTS tasks (
         message_id TEXT PRIMARY KEY REFERENCES events(message_id), started INTEGER NOT NULL,
         baseline TEXT, task TEXT NOT NULL DEFAULT 'tracking', verification TEXT NOT NULL DEFAULT 'pending',
@@ -79,7 +81,13 @@ export function openStore(file, workspaces = []) {
     });
   } catch (error) {db.close(); throw error;}
 
-  const statement = sql => db.prepare(sql);
+  // These statements use fixed SQL and bound parameters. Reuse them for this
+  // connection instead of compiling another statement on each worker tick.
+  const statements = new Map();
+  function statement(sql) {
+    if (!statements.has(sql)) statements.set(sql,db.prepare(sql));
+    return statements.get(sql);
+  }
   const lookup = statement('SELECT * FROM subscriptions WHERE id=?');
   const insert = statement("INSERT INTO events(subscription,key,data,received_at,message_id,state) VALUES(?,?,?,?,?,?) ON CONFLICT(subscription,key) DO NOTHING");
   const schedule=scheduler(db);
@@ -91,13 +99,13 @@ export function openStore(file, workspaces = []) {
       if(row && row.config!==JSON.stringify(canonical(route))) throw new Error('Previously authorized ID; use a new subscription ID');
     },
     register(route) {
-      if(route.schedule)policies.set(route.id,route.schedule);
       const config = JSON.stringify(canonical(route));
       transaction(() => {
         const row = lookup.get(route.id);
         if (row && row.config !== config) throw new Error(`Subscription ${route.id} changed; use a new id to authorize a different route`);
         if (!row) statement('INSERT INTO subscriptions(id,config) VALUES(?,?)').run(route.id,config);
       });
+      if(route.schedule)policies.set(route.id,route.schedule);
     },
     subscription(id) {return lookup.get(id);},
     setEnabled(id, enabled) {statement('UPDATE subscriptions SET enabled=? WHERE id=?').run(Number(enabled),id);},
@@ -131,12 +139,12 @@ export function openStore(file, workspaces = []) {
         return {added, duplicates:batch.length-added};
       });
     },
-    next(id) {return schedule.next(id,Date.now(),policies.has(id));},
+    next(id) {return schedule.next(id,Date.now(),policies.get(id)?.expiresMs);},
     members(seq) {return schedule.members(seq);},
     begin(id, key, baseline = null, maxWakes, contract = 2) {
       return transaction(() => {
         if (!lookup.get(id)?.enabled) throw new Error('CANCELLED');
-        if(policies.has(id) && schedule.next(id,Date.now(),true)?.key!==key)return false;
+        if(policies.has(id) && schedule.next(id,Date.now(),policies.get(id).expiresMs)?.key!==key)return false;
         if (maxWakes !== undefined) {
           const used=statement('SELECT count(*) AS n FROM events WHERE subscription=? AND attempts>0').get(id).n;
           const event=statement('SELECT attempts FROM events WHERE subscription=? AND key=?').get(id,key);
@@ -160,7 +168,7 @@ export function openStore(file, workspaces = []) {
       statement("UPDATE events SET state=?,reason=? WHERE subscription=? AND key=? AND state IN ('pending','dispatching')").run(state,reason,id,key);
     },
     held(id) {
-      return statement(`SELECT t.*,e.state,e.key,e.data,e.received_at FROM tasks t JOIN events e USING(message_id)
+      return statement(`SELECT t.*,e.state,e.key,e.data,e.received_at FROM tasks t INDEXED BY tasks_held CROSS JOIN events e USING(message_id)
         WHERE e.subscription=? AND t.held=1`).all(id);
     },
     claims() {
@@ -183,6 +191,10 @@ export function openStore(file, workspaces = []) {
       return totals;
     },
     history(id, limit = 40) {return statement(`SELECT json_extract(e.data,'$.number') AS issue_number,e.data AS mapped_data,e.key,e.state,e.attempts,e.message_id,e.reason,e.received_at,t.task,t.verification,t.reason AS task_reason,t.held,t.hash,s.correlation,s.source_at,h.message_id AS batch_id,t.started AS dispatch_ms FROM events e LEFT JOIN scheduled s ON s.seq=e.seq LEFT JOIN events h ON h.seq=s.leader LEFT JOIN tasks t ON t.message_id=coalesce(h.message_id,e.message_id) WHERE e.subscription=? ORDER BY e.seq DESC LIMIT ?`).all(id,limit).reverse();},
+    nextHistoryRoute(previous) {
+      return statement('SELECT id FROM subscriptions WHERE id>? ORDER BY id LIMIT 1').get(previous)?.id;
+    },
+    retention(limit) {return payloadRetention(db,limit,transaction);},
     close() {db.close();},
   };
 }
