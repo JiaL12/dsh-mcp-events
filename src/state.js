@@ -55,6 +55,9 @@ export function openStore(file, workspaces = []) {
         state TEXT NOT NULL CHECK(state IN ('pending','dispatching','delivered','rejected')),
         attempts INTEGER NOT NULL DEFAULT 0, reason TEXT, UNIQUE(subscription,key)
       );
+      CREATE TABLE IF NOT EXISTS transport_checkpoints(subscription TEXT PRIMARY KEY, possible_gaps INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS webhook_receipts (subscription TEXT NOT NULL, id TEXT NOT NULL, expires INTEGER NOT NULL, PRIMARY KEY(subscription,id));
+      CREATE INDEX IF NOT EXISTS webhook_expiry ON webhook_receipts(expires);
       CREATE INDEX IF NOT EXISTS events_wakes ON events(subscription) WHERE attempts>0;
       CREATE INDEX IF NOT EXISTS events_queue ON events(subscription,state,seq);
       CREATE TABLE IF NOT EXISTS tasks (
@@ -93,11 +96,22 @@ export function openStore(file, workspaces = []) {
     },
     subscription(id) {return lookup.get(id);},
     setEnabled(id, enabled) {statement('UPDATE subscriptions SET enabled=? WHERE id=?').run(Number(enabled),id);},
-    accept(id, expectedCursor, nextCursor, batch, truncated = false) {
+    possibleGaps(id) {return statement('SELECT possible_gaps FROM transport_checkpoints WHERE subscription=?').get(id)?.possible_gaps ?? 0;},
+    accept(id, expectedCursor, nextCursor, batch, truncated = false, {deliveryIds=[],firstCheckpoint=false,controlOnly=false,terminate=false}={}) {
       if (nextCursor !== null && typeof nextCursor !== 'string') throw new Error('INVALID_CURSOR');
       return transaction(() => {
         const route = lookup.get(id);
         if (!route?.enabled || route.cursor !== expectedCursor) throw new Error('CURSOR_OR_AUTH_CHANGED');
+        if (deliveryIds.length) {
+          statement('DELETE FROM webhook_receipts WHERE expires<?').run(Date.now());
+          const seen=statement('SELECT 1 FROM webhook_receipts WHERE subscription=? AND id=?');
+          if(deliveryIds.some(key=>seen.get(id,key)))return {added:0,duplicates:1,replayed:true};
+          const insertReceipt=statement('INSERT INTO webhook_receipts VALUES(?,?,?)');
+          for(const key of deliveryIds)insertReceipt.run(id,key,Date.now()+610000);
+        }
+        if(terminate)statement('UPDATE subscriptions SET enabled=0 WHERE id=?').run(id);
+        if(!controlOnly) statement(`INSERT INTO transport_checkpoints VALUES(?,0)
+          ON CONFLICT(subscription) DO UPDATE SET possible_gaps=possible_gaps+?`).run(id,Number(firstCheckpoint && expectedCursor===null));
         let added = 0;
         for (const item of batch) {
           const insertResult = insert.run(id,item.key,JSON.stringify(item.data ?? {}),new Date().toISOString(),randomUUID(),item.rejection ? 'rejected' : 'pending');

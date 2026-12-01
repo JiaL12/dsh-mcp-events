@@ -1,8 +1,10 @@
 # dsh-mcp-events
 
-V0.4 local developer preview for Desktop 0.2.2-rc.5. Open Plugins → dsh-mcp-events → Included components → dsh-mcp-events. Save a connection and credential reference, discover Poll events, then choose a Session, workspace and sandbox. Subscriptions start in observation mode unless you explicitly authorize a wake and its task. You can authorize creation of a missing Session. Pause preserves the cursor and queued work. History tracks delivery, the native turn outcome and an optional changed-file/required-text check separately.
+V0.5 local developer preview for Desktop 0.2.2-rc.5. Open Plugins → dsh-mcp-events → Included components → dsh-mcp-events. Save a connection and credential reference, discover events, then choose a Session, workspace and sandbox. Subscriptions start in observation mode unless you explicitly authorize a wake and its task. You can authorize creation of a missing Session. Pause preserves the cursor and queued work. History tracks delivery, the native turn outcome and an optional changed-file/required-text check separately.
 
 Dev.4 migrates the queue database. For rollback, stop the plugin and back up the database before upgrading. In-flight jobs retain the verification instructions originally sent to the host. A running Session keeps its slot after observation times out. Jobs sharing a verification file run sequentially.
+
+[Poll, Push and opt-in Webhook delivery](docs/TRANSPORTS.md)
 
 ## From a GitHub Issue to a local diagnosis
 
@@ -19,7 +21,7 @@ From the source directory, run the following in PowerShell. The script builds a 
 ```powershell
 .\scripts\install.ps1
 # With a prebuilt archive (no npm pack step)
-.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.4.0-dev.4.tgz
+.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.5.0-dev.1.tgz
 ```
 
 Open Desktop once to initialize its profile. After its tasks finish, fully quit Desktop before installing. Installation defaults to the Desktop profile and enables zero subscriptions. To trial an isolated profile, open a fresh shell, set `DSH_HOME` to a new directory and add `-Profile sdk`. The SDK profile initializes automatically. A new Desktop home needs the Desktop initialization step.
@@ -33,4 +35,4 @@ Open Desktop once to initialize its profile. After its tasks finish, fully quit 
 
 Trusted host code can inspect `ctx.get('dshMcpEvents').status()`, or pause/resume a rule with `cancel(id)` and `resume(id)`. Cancellation survives restart. Change the rule ID when changing authorization. To uninstall, remove its configuration entry and use the bundled CLI to run `dsh plugin --profile desktop remove dsh-mcp-events`. The private SQLite file retains its history. See [architecture and recovery](docs/ARCHITECTURE.md) and the [local demo](docs/DEMO.md). Run `npm test` with Node 24 for regression tests.
 
-V0.4 adds schema-based Poll arguments, filtered field mapping and event preview. [Configuration and examples](docs/GENERIC.md)
+V0.4 introduced schema-based Poll arguments, filtered field mapping and event preview. [Configuration and examples](docs/GENERIC.md)

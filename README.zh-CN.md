@@ -1,8 +1,10 @@
 # dsh-mcp-events
 
-V0.4 本地开发预览，适配 Desktop 0.2.2-rc.5。在「插件 → dsh-mcp-events → 包含的组件 → dsh-mcp-events」打开控制页。先保存连接地址和凭证名称，再发现 Poll 事件，选择事件、会话、工作区及沙箱。默认仅记录事件。需要自动执行时，勾选唤醒并填写固定任务；可选择在会话缺失时创建。暂停保留游标和待办。历史分列展示投递、任务和文件验证。配置验证时，填写工作区内的文件名和报告必须包含的文字。
+V0.5 本地开发预览，适配 Desktop 0.2.2-rc.5。在「插件 → dsh-mcp-events → 包含的组件 → dsh-mcp-events」打开控制页。先保存连接地址和凭证名称，再发现事件，选择事件、会话、工作区及沙箱。默认仅记录事件。需要自动执行时，勾选唤醒并填写固定任务；可选择在会话缺失时创建。暂停保留游标和待办。历史分列展示投递、任务和文件验证。配置验证时，填写工作区内的文件名和报告必须包含的文字。
 
 升级到 dev.4 会迁移队列数据库。需要回退时，请在停用插件后先备份数据库。旧版在途任务按实际发出的指令验收。观察超时后，仍在运行的宿主会话继续占用并发名额。同一工作区内写同一验证文件的任务会依次执行。
+
+[Poll、Push 和按需启用的 Webhook](docs/TRANSPORTS.md)
 
 ## 从 Issue 到诊断报告
 
@@ -19,7 +21,7 @@ V0.3 验收使用 GitHub 对真实测试 Issue 的重新投递。DeepSeek Flash 
 ```powershell
 .\scripts\install.ps1
 # 已有压缩包时
-.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.4.0-dev.4.tgz
+.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.5.0-dev.1.tgz
 ```
 
 首次使用请先打开一次 Desktop，使其初始化 profile，等任务结束后完全退出再安装。默认安装到 desktop profile，初始订阅为空。要在隔离目录试装，在新的 PowerShell 中把 `DSH_HOME` 指到新目录后执行。SDK 用户可加 `-Profile sdk`。全新的独立目录优先用自动初始化的 SDK profile。
@@ -33,4 +35,4 @@ V0.3 验收使用 GitHub 对真实测试 Issue 的重新投递。DeepSeek Flash 
 
 可信宿主代码可通过 `ctx.get('dshMcpEvents').status()` 查看队列，用 `cancel(id)` 暂停并保留待处理事件，或用 `resume(id)` 恢复。授权条件变更需要新的规则 ID。卸载时先移除该规则，再执行 `dsh plugin --profile desktop remove dsh-mcp-events`。SQLite 历史保留在指定目录。Node 24 下运行 `npm test` 可验证可靠性。[恢复机制](docs/ARCHITECTURE.md) · [本地 Demo](docs/DEMO.md)
 
-V0.4 增加 Schema 驱动的轮询订阅、字段映射、条件过滤和事件预览。[配置说明](docs/GENERIC.md) · [三个场景示例](demo/scenarios.json)
+V0.4 引入 Schema 驱动的轮询订阅、字段映射、条件过滤和事件预览。[配置说明](docs/GENERIC.md) · [三个场景示例](demo/scenarios.json)

@@ -1,5 +1,6 @@
+import {acquire} from './transport.js';
+import {webhookConfig} from './webhook.js';
 import {wakeMessage,nativeReceipt,originalContract,receiptContract,observe,admissionBlocker} from './lifecycle.js';
-import {createHash} from 'node:crypto';
 import {realpathSync, statSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {verificationRule,artifact} from './tasks.js';
@@ -8,14 +9,12 @@ import {isAbsolute,join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {eventEndpoint, eventsClient, McpError} from './mcp.js';
 import {openStore} from './state.js';
-import {inspectSchema,matchesSchema,projectionPolicy,bindPolicy} from './projection.js';
-import {selectedData} from './event-data.js';
+import {inspectSchema,projectionPolicy} from './projection.js';
 import {issuePolicy} from './issue.js';
 
 export const name = 'dsh-mcp-events';
 export const inject = ['agents', 'sessions', 'sandboxPolicy'];
 const serviceName = 'dshMcpEvents';
-const digest = text => createHash('sha256').update(text).digest('hex');
 const safeId = /^[a-zA-Z0-9._-]{1,128}$/;
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const validId = value => typeof value === 'string' && safeId.test(value);
@@ -35,6 +34,10 @@ function boundedInteger(value, name, min, max) {
 
 function validatedRoutes(config, connections) {
   if (!record(config) || !Array.isArray(config.subscriptions) || config.subscriptions.length > 24) throw new Error('Set subscriptions to an array with at most 24 entries');
+  const hooks=config.subscriptions.filter(r=>r?.webhook).map(r=>webhookConfig(r.webhook));
+  for(const field of ['url','port','secretRef']) {
+    if(new Set(hooks.map(h=>h[field])).size!==hooks.length)throw Error('Each callback needs a distinct URL, port and signing credential');
+  }
   const ids = new Set();
   return config.subscriptions.map(route => {
     if (!record(route) || !validId(route.id) || ids.has(route.id)) throw new Error('Each subscription needs a unique id');
@@ -52,6 +55,8 @@ function validatedRoutes(config, connections) {
     const issue = route.issue === undefined ? undefined : issuePolicy(route.issue,args);
     const projection = route.projection===undefined?undefined:projectionPolicy(route.projection);
     if (issue && route.event!=='github.issues') throw Error('Issue policy requires github.issues');
+    if (!['auto','poll','push','webhook'].includes(route.transport??'auto')) throw Error('Unknown delivery mode');
+    if (route.transport==='webhook' && (!route.webhook || !source.bearerRef)) throw Error('Authorize a callback and bearer credential first');
     ids.add(route.id);
     return {
       id: route.id, endpoint: eventEndpoint(source.endpoint), event: route.event,
@@ -79,6 +84,7 @@ export function start(ctx, config, options = {}) {
     connections.set(source.id,{...source,endpoint:eventEndpoint(source.endpoint)});
   }
   const routes = validatedRoutes(config,connections);
+  const preferences=new Map(config.subscriptions.map(r=>[r.id,{transport:r.transport??'auto',webhook:r.webhook && webhookConfig(r.webhook)}]));
   const maxConcurrent = boundedInteger(config.maxConcurrent ?? 2,'maxConcurrent',1,8);
   const timeout = boundedInteger(config.taskTimeoutMs ?? 300000,'taskTimeoutMs',1000,86400000);
   const defaultState = join(process.env.DSH_HOME || join(homedir(),'.dsh'),'storages','dsh-mcp-events','events.sqlite');
@@ -221,66 +227,19 @@ export function start(ctx, config, options = {}) {
   async function worker(state,paused) {
     const {route} = state;
     const signal = state.abort.signal;
-    const secret = async () => {
-      const hit = await ctx.get('credentials')?.resolve(route.bearerRef);
-      return hit?.value ?? process.env[route.bearerRef];
-    };
-    const client = eventsClient(route.endpoint,{...options,token:route.bearerRef ? secret : undefined});
-    let descriptor;
-    let failures = 0;
-    let nextPoll = 0;
-    while (!signal.aborted) {
-      state.waiting = undefined;
-      try { await observe(state,observer); if (!paused) await deliver(state); }
-      catch (error) { if (!signal.aborted) {state.waiting='delivery-error';state.lastError=errorCode(error);note(state,'delivery-error',{code:state.lastError});} }
-      if (signal.aborted) break;
-      if (paused && !store.held(route.id).length) break;
-      if (!paused && Date.now() >= nextPoll && state.status !== 'blocked') {
-        try {
-          if (!descriptor) {
-            const catalog = await client.discover(signal,code => note(state,'catalog-descriptor-rejected',{code}));
-            state.catalog = [...catalog.keys()];
-            descriptor = catalog.get(route.event);
-            if (descriptor && route.projection) {
-              try {
-                inspectSchema(descriptor.inputSchema);bindPolicy(descriptor.payloadSchema,route.projection);
-                if(!matchesSchema(descriptor.inputSchema,route.args))throw Error('invalid-arguments');
-              }catch(error){state.status='blocked';throw new McpError('SCHEMA_POLICY_'+error.message);}
-            }
-            if (!descriptor?.delivery.includes('poll')) throw new McpError('POLL_EVENT_UNAVAILABLE');
-          }
-          const cursor = store.subscription(route.id).cursor;
-          const result = await client.poll(descriptor,route.args,cursor,signal);
-          signal.throwIfAborted();
-          const batch = result.events.map(event => {
-            const projected=selectedData(route,descriptor,event.data);
-            return {key:digest(event.eventId),...projected,rejection:projected.rejection??(!route.wake?'observe-only':undefined)};
-          });
-          const resultState = store.accept(route.id,cursor,result.cursor,batch,result.truncated);
-          state.polls++;
-          if (state.status !== 'polling' || batch.length || result.truncated) note(state,'poll-committed',{...resultState,gap:result.truncated});
-          state.status='polling';
-          state.pollError=undefined;
-          failures=0;
-          nextPoll=Date.now()+Math.max(route.pollFloorMs,result.hasMore ? 0 : result.nextPollMs);
-          if (resultState.added) continue;
-        } catch (error) {
-          if (signal.aborted) break;
-          const code=errorCode(error);
-          state.pollError=code;
-          note(state,'poll-error',{code});
-          if (state.status==='blocked' || ['HTTP_401','HTTP_403',-32024,-32601,-32602,-32023,-32026,'EVENTS_NOT_ADVERTISED','POLL_EVENT_UNAVAILABLE','INVALID_HEADER_ARGUMENT','MISSING_OR_INVALID_BEARER'].includes(code)) {
-            state.status='blocked';
-          } else {
-            descriptor=undefined;
-            state.status='backoff';
-            const exponential=Math.min(60_000,route.pollFloorMs*2**Math.min(++failures,6));
-            nextPoll=Date.now()+Math.max(error.retryMs ?? 0,exponential+Math.floor(Math.random()*Math.min(1000,exponential/4)));
-          }
-        }
+    const secret=async ref=>(await ctx.get('credentials')?.resolve(ref))?.value ?? process.env[ref];
+    const client=eventsClient(route.endpoint,{...options,token:route.bearerRef?()=>secret(route.bearerRef):undefined});
+    async function tasks() {
+      while(!signal.aborted){
+        state.waiting=undefined;
+        try{await observe(state,observer);if(!paused)await deliver(state);}
+        catch(error){if(!signal.aborted){state.lastError=errorCode(error);note(state,'delivery-error',{code:state.lastError});}}
+        if(paused && !store.held(route.id).length)return;
+        try{await sleep(250,undefined,{signal});}catch{return;}
       }
-      try {await sleep(250,undefined,{signal});} catch {break;}
     }
+    if(paused)return tasks();
+    await Promise.all([tasks(),acquire(state,{client,secret,preference:preferences.get(route.id),store,note,errorCode})]);
   }
 
   function spawnWorker(state,paused=false) {
@@ -299,7 +258,7 @@ export function start(ctx, config, options = {}) {
   function status() {
     if (final) return structuredClone(final);
     return structuredClone({disposed:false,subscriptions:[...active.values()].map(state => ({
-      id:state.route.id,sessionId:state.route.sessionId,activation:state.activation,status:state.status,lastError:state.pollError??state.lastError,waiting:state.waiting,polls:state.polls,catalog:state.catalog,
+      id:state.route.id,sessionId:state.route.sessionId,activation:state.activation,transport:state.transport,availableModes:state.availableModes,possibleGaps:store.possibleGaps(state.route.id),status:state.status,lastError:state.pollError??state.lastError,waiting:state.waiting,polls:state.polls,catalog:state.catalog,
       cursor:store.subscription(state.route.id).cursor,gaps:store.subscription(state.route.id).cursor_gaps,
       queue:store.summary(state.route.id),recent:store.history(state.route.id),
     })),audit});
@@ -338,16 +297,16 @@ export function start(ctx, config, options = {}) {
     if (!source || disposeTask) throw new Error('Unknown or inactive connection');
     const token = source.bearerRef ? async () => (await ctx.get('credentials')?.resolve(source.bearerRef))?.value ?? process.env[source.bearerRef] : undefined;
     const catalog = await eventsClient(source.endpoint,{...options,token}).discover(discoveryAbort.signal);
-    return [...catalog.values()].filter(item=>item.delivery.includes('poll')).map(({name,inputSchema,payloadSchema})=>{
+    return [...catalog.values()].filter(item=>item.delivery.some(m=>['poll','push','webhook'].includes(m))).map(({name,delivery,inputSchema,payloadSchema})=>{
       let unsupported;
       try{inspectSchema(inputSchema);inspectSchema(payloadSchema);}catch(error){unsupported=error.message;}
-      return unsupported?{name,unsupported}:{name,inputSchema,payloadSchema};
+      return unsupported?{name,unsupported}:{name,delivery:delivery.filter(m=>['poll','push','webhook'].includes(m)),inputSchema,payloadSchema};
     });
   }
   async function discover(id){return (await describe(id)).map(item=>item.name);
   }
   function validateRoute(route) {
-    const all=validatedRoutes({subscriptions:[...config.subscriptions,route]},connections);
+    const all=validatedRoutes({subscriptions:[...config.subscriptions.filter(r=>r.id!==route.id),route]},connections);
     const last=all.at(-1);
     const candidate=store??openStore(config.statePath??defaultState,all.map(r=>r.workspace));
     try {candidate.check(last); } finally {if(!store)candidate.close();}

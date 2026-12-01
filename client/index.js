@@ -112,15 +112,17 @@ const h = React.createElement;
 const {useState,useEffect} = React;
 const words = {
   customMapping:['Choose mapped fields','自选映射字段'],mapping:['Fields for the Agent','传给 Agent 的字段'],sample:['Sample event data (JSON)','样本事件数据（JSON）'],preview:['Preview selected data','预览投递数据'],condition:['Filter field','过滤字段'],operand:['Comparison value (JSON)','比较值（JSON）'],alias:['Output name','映射名称'],arguments:['Subscription parameters','订阅参数'],summary:['Discover external events and route them to a Session.','发现外部事件并投递至指定会话。'],
+  gap:['Server-reported gaps','服务端报告的缺口'],possibleGap:['Reconnects without replay','无回放能力的重连'],
+  saveMode:['Save delivery mode','保存投递方式'],transport:['Delivery mode','投递方式'],connected:['Connected','已连接'],callback:['HTTPS callback URL','HTTPS 回调地址'],path:['Local forward path (optional)','本地转发路径（可选）'],port:['Loopback port','本地回环端口'],secretRef:['Signing credential name','签名凭证名称'],
   identity:['Event','事件'],subscriptions:['Subscriptions','订阅'],connections:['Connections','连接'],history:['Event history','事件历史'],
   add:['Add subscription','新增订阅'],connection:['Connection','连接'],saveConnection:['Save connection','保存连接'],
   discover:['Discover events','发现事件'],endpoint:['Endpoint URL','服务地址'],credential:['Bearer credential name (optional)','Bearer 凭证名称（可选）'],
-  event:['Poll event','轮询事件'],wake:['Wake the Agent','唤醒 Agent'],create:['Create Session if missing','会话不存在时创建'],
+  event:['Event type','事件类型'],wake:['Wake the Agent','唤醒 Agent'],create:['Create Session if missing','会话不存在时创建'],
   template:['Authorized task','授权任务'],project:['GitHub owner/repository','GitHub 所有者/仓库'],workspace:['Workspace directory','工作区目录'],
   session:['Session ID','会话 ID'],id:['Subscription ID','订阅 ID'],cid:['Connection ID','连接 ID'],mode:['Sandbox','沙箱'],
   save:['Save subscription','保存订阅'],pause:['Pause','暂停'],resume:['Resume','恢复'],refresh:['Refresh','刷新'],
   noRoutes:['No subscriptions yet.','尚无订阅。'],noHistory:['No events received.','尚未收到事件。'],
-  noEvents:['No Poll events advertised.','服务未提供可轮询事件。'],received:['Received','接收时间'],delivery:['Delivery','投递'],
+  noEvents:['No supported events advertised.','服务未声明支持的事件。'],received:['Received','接收时间'],delivery:['Delivery','投递'],
   task:['Task','任务'],result:['Verification','验证'],reason:['Reason','原因'],ok:['Saved','已保存'],
   stale:['The configuration changed. Reopen the editor.','配置已变更，请重新打开编辑区。'],working:['Working…','处理中…'],
   filename:['Verify file (optional)','验证文件名（可选）'],contains:['Required text','文件必须包含的文字'],
@@ -162,6 +164,17 @@ const css = `
 .mcp-events label{display:flex;flex-direction:column;gap:3px}.mcp-events label.check{flex-direction:row;align-items:center}.mcp-events label.check input{width:auto}
 .mcp-events .notice{overflow-wrap:anywhere}.mcp-events .actions{margin:10px 0}.mcp-events code{font-size:.9em;overflow-wrap:anywhere}
 `;
+
+function TransportSettings({route,modes,t,apply,busy}) {
+  const [mode,setMode]=useState(route.transport??'auto');
+  const [hook,setHook]=useState(route.webhook??{});
+  return h('details',{className:'editor'},h('summary',null,t('transport')),
+    h('select',{'aria-label':t('transport'),value:mode,onChange:e=>setMode(e.target.value)},
+      ...['auto',...new Set([...(modes??[]),...(route.transport && route.transport!=='auto'?[route.transport]:[])])].map(m=>h('option',{key:m},m))),
+    mode==='webhook'?h('div',{className:'fields'},...Object.entries({url:'callback',port:'port',path:'path',secretRef:'secretRef'}).map(([key,label])=>
+      h('label',{key},t(label),h('input',{value:hook[key]??'',onChange:e=>setHook({...hook,[key]:key==='port'?Number(e.target.value):e.target.value})})))):null,
+    h('button',{type:'button',disabled:busy,onClick:()=>apply({...route,transport:mode,...(mode==='webhook'?{webhook:hook}:{})})},t('saveMode')));
+}
 
 function Page({form,t,api}) {
   const [rows,setRows]=useState([]),[picked,pick]=useState(''),[busy,setBusy]=useState(false);
@@ -234,6 +247,8 @@ function Page({form,t,api}) {
       sandboxMode:draft.mode??'read-only',wake:!!draft.wake,createSession:!!draft.create};
     if(!route.id||!route.workspace||!route.sessionId||!route.event)throw Error(t('newConfig'));
     if(routes.some(r=>r.id===route.id))throw Error('Duplicate subscription ID');
+    route.transport=draft.transport??'auto';
+    if(route.transport==='webhook')route.webhook={url:draft.callback,port:Number(draft.port),...(draft.path?{path:draft.path}:{}),secretRef:draft.secretRef};
     if(route.wake)route.instruction=draft.template;
     if(draft.event==='github.issues'&&draft.project){route.arguments={repository:draft.project,actions:['opened']};route.issue={repository:draft.project};}
     if(generic){if(schema.unsupported)throw Error(schema.unsupported);if(!route.issue)route.arguments=parameters();route.projection=policy();bindPolicy(schema.payloadSchema,route.projection);}
@@ -245,8 +260,10 @@ function Page({form,t,api}) {
   return h('div',{className:'mcp-events'},
     h('section',null,h('div',{className:'heading'},h('h4',null,t('subscriptions')),button('refresh',()=>refresh(x=>x+1))),
       rows.length===0?h('p',{className:'muted'},t('noRoutes')):rows.map(row=>h('div',{className:'route',key:row.id},
-        h('div',null,h('button',{className:row===selected?'routeName chosen':'routeName','aria-pressed':row===selected,onClick:()=>pick(row.id)},row.id),h('div',{className:'routeMeta'},h('i',{className:'signal '+row.status,'aria-hidden':true}),label(row.status),' · ',row.sessionId,row.activation?' · '+label(row.activation):'',row.lastError?' · '+row.lastError:'',row.waiting?' · '+label(row.waiting):'')),
+        h('div',null,h('button',{className:row===selected?'routeName chosen':'routeName','aria-pressed':row===selected,onClick:()=>pick(row.id)},row.id),h('div',{className:'routeMeta'},h('i',{className:'signal '+row.status,'aria-hidden':true}),label(row.status),row.transport?' · '+row.transport:'',' · ',row.sessionId,row.gaps?' · '+t('gap')+' '+row.gaps:'',row.possibleGaps?' · '+t('possibleGap')+' '+row.possibleGaps:'',row.activation?' · '+label(row.activation):'',row.lastError?' · '+row.lastError:'',row.waiting?' · '+label(row.waiting):'')),
         button(['blocked','cancelled'].includes(row.status)?'resume':'pause',()=>act(async()=>{const ok=await api[['blocked','cancelled'].includes(row.status)?'resume':'pause'](row.id);if(!ok)throw Error(t('stale'));}))))),
+    selected && routes.some(r=>r.id===selected.id)?h(TransportSettings,{key:selected.id,route:routes.find(r=>r.id===selected.id),modes:selected.availableModes,t,busy:busy||!ready||base!==null,
+      apply:route=>act(async()=>{await api.validateRoute(route);await save('subscriptions',routes.map(r=>r.id===route.id?route:r));})}):null,
     h('section',null,h('h4',null,t('history'),selected?' · '+selected.id:''),selected?.recent?.length?h('div',{className:'scroll'},h('table',null,
       h('thead',null,h('tr',null,...['received','identity','delivery','task','result','reason'].map(k=>h('th',{key:k},t(k))))),
       h('tbody',null,...[...selected.recent].reverse().map(row=>h('tr',{key:row.key},h('td',{title:row.key},new Date(row.received_at).toLocaleString()),h('td',{title:row.key},h('details',null,h('summary',null,row.issue_number?'#'+row.issue_number:row.key.slice(0,10)),h('pre',null,JSON.stringify(JSON.parse(row.mapped_data??'{}'),null,2)))),
@@ -261,9 +278,11 @@ function Page({form,t,api}) {
     h('details',{className:'editor'},h('summary',null,t('newConfig')),
       h('div',{className:'actions'},h('label',null,t('connection'),h('select',{value:cid,onChange:e=>change(()=>resetCatalog(e.target.value))},
         ...connections.map(c=>h('option',{key:c.id,value:c.id},c.id)))),button('discover',()=>act(discovery),!cid||!api)),
-      h('div',{className:'fields'},h('label',null,t('event'),h('select',{value:draft.event??'',onChange:e=>change(()=>edit({...draft,event:e.target.value,fields:{},params:{},cond:'',sample:''}))},
+      h('div',{className:'fields'},h('label',null,t('event'),h('select',{value:draft.event??'',onChange:e=>change(()=>edit({...draft,event:e.target.value,transport:'auto',fields:{},params:{},cond:'',sample:''}))},
         h('option',{value:''},t('select')),...(catalog??[]).map(n=>h('option',{key:n.name,value:n.name},n.name)))),
         field('id','id',draft,edit),field('workspace','workspace',draft,edit),field('session','session',draft,edit),
+        schema?h('label',null,t('transport'),h('select',{value:draft.transport??'auto',onChange:e=>update({transport:e.target.value})},...['auto',...(schema.delivery??[])].map(m=>h('option',{key:m},m)))):null,
+        draft.transport==='webhook'?h('div',null,...['callback','port','path','secretRef'].map(k=>field(k,k,draft,edit))):null,
         draft.event==='github.issues'?field('project','project',draft,edit):null,
         h('label',null,t('mode'),h('select',{value:draft.mode??'read-only',onChange:e=>change(()=>edit({...draft,mode:e.target.value}))},...['read-only','workspace-write'].map(m=>h('option',{key:m},m)))),
         check('wake'),check('create'),draft.wake?field('template','template',draft,edit):null,
@@ -286,6 +305,5 @@ return {name:'dsh-mcp-events-settings',inject:['slots','locale','remote'],async 
   ctx.slots.inject('plugins.row.config',function*(){yield ctx.slots.register({name:'plugins.row.config',key:'dsh-mcp-events#mcp-events',locale:'mcpEvents'},
     props=>props.view==='summary'?props.t('summary'):h(Page,{...props,api}));});
 }};
-
 
 }});

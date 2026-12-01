@@ -1,3 +1,4 @@
+import {readStream} from './stream.js';
 export const protocol = '2026-07-28';
 export const extension = 'io.modelcontextprotocol/events';
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -83,33 +84,44 @@ function parseReply(text, type, id) {
   throw new McpError('UNSUPPORTED_RESPONSE_TYPE');
 }
 
+export function validateOccurrence(event,name){
+  if (!record(event) || event.name !== name || typeof event.eventId !== 'string' || event.eventId.length === 0 || event.eventId.length > 1024 || typeof event.timestamp !== 'string' || event.timestamp.length > 64 || !Number.isFinite(Date.parse(event.timestamp)) || !Object.hasOwn(event, 'data')) {
+    throw new McpError('INVALID_EVENT_OCCURRENCE');
+  }
+}
+
+export async function resolveCredential(provider,active){
+  active.throwIfAborted();
+  let onAbort;
+  const cancelled = new Promise((_, reject) => {
+    onAbort = () => reject(active.reason);
+    active.addEventListener('abort', onAbort, {once:true});
+  });
+  let token;
+  try { token = await Promise.race([provider(), cancelled]); }
+  finally { active.removeEventListener('abort', onAbort); }
+  active.throwIfAborted();
+  return token;
+}
+
 export function eventsClient(endpoint, options = {}) {
   const url = eventEndpoint(endpoint);
   const fetchImpl = options.fetch ?? globalThis.fetch;
   const requestTimeout = options.timeoutMs ?? 10_000;
   let serial = 0;
-  async function request(method, params, signal, extra = {}) {
+  async function request(method, params, signal, extra = {}, stream) {
     const id = ++serial;
     const metadata = {
       'io.modelcontextprotocol/protocolVersion': protocol,
-      'io.modelcontextprotocol/clientInfo': {name: 'dsh-mcp-events', version: '0.4.0-dev.4'},
+      'io.modelcontextprotocol/clientInfo': {name: 'dsh-mcp-events', version: '0.5.0-dev.1'},
       'io.modelcontextprotocol/clientCapabilities': {extensions: {[extension]: {}}},
     };
     const deadline = AbortSignal.timeout(requestTimeout);
-    const active = signal ? AbortSignal.any([signal, deadline]) : deadline;
+    const active = stream ? signal : signal ? AbortSignal.any([signal, deadline]) : deadline;
     const headers = {'content-type': 'application/json', accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': protocol, 'Mcp-Method': method, ...extra};
     if (params.name !== undefined) headers['Mcp-Name'] = headerValue(params.name);
     if (options.token) {
-      active.throwIfAborted();
-      let onAbort;
-      const cancelled = new Promise((_, reject) => {
-        onAbort = () => reject(active.reason);
-        active.addEventListener('abort', onAbort, {once:true});
-      });
-      let token;
-      try { token = await Promise.race([options.token(), cancelled]); }
-      finally { active.removeEventListener('abort', onAbort); }
-      active.throwIfAborted();
+      const token=await resolveCredential(options.token,active);
       if (typeof token !== 'string' || !/^[A-Za-z0-9._~+\/=-]{1,8192}$/.test(token)) throw new McpError('MISSING_OR_INVALID_BEARER');
       headers.authorization = `Bearer ${token}`;
     }
@@ -123,6 +135,7 @@ export function eventsClient(endpoint, options = {}) {
       const wait = header && /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header ?? '') - Date.now();
       throw new McpError(`HTTP_${response.status}`, Number.isFinite(wait) ? Math.max(0,Math.min(2_147_483_647,wait)) : undefined);
     }
+    if (stream && response.ok && response.headers.get('content-type')?.startsWith('text/event-stream')) return readStream(response,id,stream,McpError);
     const answer = parseReply(await boundedText(response), response.headers.get('content-type') ?? '', id);
     if (!record(answer) || answer.jsonrpc !== '2.0' || answer.id !== id) throw new McpError('UNMATCHED_JSON_RPC_RESPONSE');
     if (record(answer.error) && Number.isInteger(answer.error.code)) throw new McpError(answer.error.code);
@@ -157,6 +170,36 @@ export function eventsClient(endpoint, options = {}) {
       }
       throw new McpError('CATALOG_PAGE_LIMIT');
     },
+    subscribe(d,args,delivery,cursor,signal) {
+      return request('events/subscribe',{name:d.name,arguments:args,delivery,cursor,ttlMs:3600000},signal,eventHeaders(d,args));
+    },
+    unsubscribe(d,args,url,signal) {
+      return request('events/unsubscribe',{name:d.name,arguments:args,delivery:{mode:'webhook',url}},signal,eventHeaders(d,args));
+    },
+    async stream(d,args,cursor,signal,commit,notice) {
+      const stop=new AbortController();
+      let interval=0,timer;
+      const arm=ms=>{clearTimeout(timer);timer=setTimeout(()=>stop.abort(new McpError('HEARTBEAT_TIMEOUT')),ms);};
+      arm(requestTimeout);
+      try {
+        await request('events/stream',{name:d.name,arguments:args,cursor,heartbeatMs:15000},
+          AbortSignal.any([signal,stop.signal]),eventHeaders(d,args),(method,p)=>{
+            if(method==='notifications/events/terminated')throw new McpError('EVENT_TERMINATED');
+            if(method==='notifications/events/active'){
+              if(!Number.isSafeInteger(p.heartbeatMs)||p.heartbeatMs<1||p.heartbeatMs>715827882||typeof p.truncated!=='boolean')throw new McpError('INVALID_STREAM');
+              interval=p.heartbeatMs;
+            }
+            if(!interval)throw new McpError('STREAM_NOT_ACTIVE');
+            if(method==='notifications/events/error') notice('UPSTREAM_ERROR');
+            else if(['notifications/events/active','notifications/events/heartbeat','notifications/events/event'].includes(method))
+              commit({events:method==='notifications/events/event'?[p]:[],cursor:p.cursor,truncated:method==='notifications/events/active'&&p.truncated});
+            else throw new McpError('INVALID_STREAM');
+            arm(interval*3);
+          });
+        throw new McpError('STREAM_ENDED');
+      } catch(error){if(stop.signal.aborted)throw stop.signal.reason;throw error;}
+      finally {clearTimeout(timer);stop.abort();}
+    },
     async poll(descriptor, args, cursor, signal) {
       const result = await request('events/poll', {name: descriptor.name, arguments: args, cursor, maxEvents: maxPollEvents}, signal, eventHeaders(descriptor, args));
       const validCursor = result.cursor === null || (typeof result.cursor === 'string' && Buffer.byteLength(result.cursor) <= 128 * 1024);
@@ -164,11 +207,7 @@ export function eventsClient(endpoint, options = {}) {
         throw new McpError('INVALID_POLL_RESULT');
       }
       if (result.hasMore && (result.cursor === cursor || result.cursor === null)) throw new McpError('NON_ADVANCING_CURSOR');
-      for (const event of result.events) {
-        if (!record(event) || event.name !== descriptor.name || typeof event.eventId !== 'string' || event.eventId.length === 0 || event.eventId.length > 1024 || typeof event.timestamp !== 'string' || event.timestamp.length > 64 || !Number.isFinite(Date.parse(event.timestamp)) || !Object.hasOwn(event, 'data')) {
-          throw new McpError('INVALID_EVENT_OCCURRENCE');
-        }
-      }
+      for (const event of result.events) validateOccurrence(event,descriptor.name);
       return result;
     },
   };

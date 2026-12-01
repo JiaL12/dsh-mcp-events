@@ -8,3 +8,5 @@ Keep the SQLite database and backup outside every writable Agent workspace, in a
 
 For reports, contact the maintainer privately before sharing reproductions that contain real deployments. Include versions, an anonymized reproduction and sanitized status codes. Keep tokens, raw Session logs, full model requests, SQLite files and private Issue bodies out of bug reports.
 
+
+Webhook routes require an explicit HTTPS callback and a dedicated loopback port. Use a distinct random signing secret per route. Check both gateway and receiver signatures when using Hookdeck local forwarding. Disable forwarding and remove temporary callback resources after a test. [Setup and replay handling](docs/TRANSPORTS.md)
