@@ -17,7 +17,7 @@ V0.3 验收使用 GitHub 对真实测试 Issue 的重新投递。DeepSeek Flash 
 ```powershell
 .\scripts\install.ps1
 # 已有压缩包时
-.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.4.0-dev.2.tgz
+.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.4.0-dev.3.tgz
 ```
 
 首次使用请先打开一次 Desktop，使其初始化 profile，等任务结束后完全退出再安装。默认安装到 desktop profile，初始订阅为空。要在隔离目录试装，在新的 PowerShell 中把 `DSH_HOME` 指到新目录后执行。SDK 用户可加 `-Profile sdk`。全新的独立目录优先用自动初始化的 SDK profile。

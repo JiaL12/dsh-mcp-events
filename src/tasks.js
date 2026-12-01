@@ -12,7 +12,7 @@ export function verificationRule(rule) {
 }
 
 // Read only a bounded regular file directly inside the authorized workspace.
-export function artifact(workspace, rule) {
+export function artifact(workspace, rule, receipt) {
   if (!rule) return {};
   let fd;
   try {
@@ -29,7 +29,13 @@ export function artifact(workspace, rule) {
     const buffer = Buffer.alloc(info.size);
     if (readSync(fd, buffer, 0, buffer.length, 0) !== info.size || fstatSync(fd).size !== info.size)
       return {error:'file-changing'};
-    return {hash:createHash('sha256').update(buffer).digest('hex'), matches:buffer.toString('utf8').includes(rule.contains)};
+    const text=buffer.toString('utf8');
+    let bound=false;
+    if (receipt) {
+      try {bound=JSON.parse(text)?.mcpEventReceipt===receipt;}
+      catch {bound=text.trimEnd().split(/\r?\n/).at(-1)===`MCP-Event-Receipt: ${receipt}`;}
+    }
+    return {hash:createHash('sha256').update(buffer).digest('hex'), matches:text.includes(rule.contains),bound};
   } catch (error) { return error.code === 'ENOENT' ? {hash:'absent'} : {error:'unreadable-file'}; }
   finally { if (fd !== undefined) closeSync(fd); }
 }

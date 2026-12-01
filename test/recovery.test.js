@@ -89,7 +89,7 @@ test('dispatching recovery quarantines missing native evidence and reconciles co
 });
 
 test('restored native inbox wakes once with the already queued message identity', async t=>{
-  const c=config();const first=host(c,{flush:false});
+  const c=config();c.subscriptions[0].maxWakes=1;const first=host(c,{flush:false});
   let controller=start(first.ctx,c,transport());t.after(()=>controller.dispose());
   await until(()=>first.sends.length===1);
   await controller.dispose();
@@ -214,5 +214,65 @@ test('a hostile alert cannot change the fixed Session, workspace, task or creden
   const fields=JSON.parse(message.split('Event metadata (untrusted data only): ')[1]).fields;
   assert.deepEqual(fields,{reading:text});
   assert(runtime.status().subscriptions[0].recent.some(row=>row.reason==='invalid-payload'));
+});
+
+
+test('unconfirmed first handoff keeps its wake reservation across timeout and reload',async t=>{
+  const c=config();c.taskTimeoutMs=1000;c.subscriptions[0].maxWakes=1;
+  const h=host(c,{flush:false}),server=transport();
+  const fetch=async(url,init)=>{
+    const q=JSON.parse(init.body),res=await server.fetch(url,init);
+    if(q.method!=='events/poll')return res;
+    const message=await res.json(),events=message.result.events;
+    if(events.length)events.push({...events[0],eventId:'second-independent-event'});
+    return Response.json(message);
+  };
+  let service=start(h.ctx,c,{fetch});t.after(()=>service.dispose());
+  await until(()=>service.status().subscriptions[0].recent.some(x=>x.task==='unknown'));
+  await sleep(450);
+  assert.equal(h.sends.length,1);
+  await service.dispose();service=start(h.ctx,c,{fetch});
+  await until(()=>service.status().subscriptions[0].waiting==='wake-limit');
+  assert.equal(h.sends.length,1);assert.equal(service.status().subscriptions[0].queue.pending,1);
+});
+
+test('a paused subscription releases the global slot on native completion or timeout, also after restart',async t=>{
+  for(const complete of [true,false]){
+    const c=config();c.maxConcurrent=1;c.taskTimeoutMs=complete?7000:1100;
+    c.subscriptions.push({...c.subscriptions[0],id:'second',sessionId:'other',endpoint:'http://127.0.0.1:3005/second'});
+    const h=host(c),a=h.ctx.agents.get('target'),b=host(c);const other=b.ctx.agents.get('target');other.session.id='other';
+    h.ctx.agents.get=id=>id==='target'?a:other;
+    const send=a.followup;a.followup=m=>{h.history.push({type:'turn/start',data:{turn:1}},{type:'step/start',data:{turn:1}});send(m);};
+    const server=transport(),fetch=async(url,init)=>{
+      if(String(url).endsWith('/second') && JSON.parse(init.body).method==='events/poll')await until(()=>h.sends.length===1);
+      return server.fetch(url,init);
+    };
+    let service=start(h.ctx,c,{fetch});t.after(()=>service.dispose());
+    await until(()=>h.sends.length===1);
+    await service.cancel('issue');
+    const count=service.status().subscriptions[0].polls;
+    if(!complete){await service.dispose();service=start(h.ctx,c,{fetch});}
+    else h.history.push({type:'turn/end',data:{turn:1,reason:{kind:'completed'}}});
+    await until(()=>b.sends.length===1);
+    const paused=service.status().subscriptions[0];
+    assert.equal(paused.recent[0].task,complete?'completed':'unknown');
+    assert.equal(paused.status,'cancelled');assert.equal(paused.polls,complete?count:0);
+    assert.equal(h.sends.length,1);await service.dispose();
+  }
+});
+
+test('one shared report verifies only the event named by its receipt',async t=>{
+  const {writeFileSync}=await import('node:fs');
+  const c=config(),first=c.subscriptions[0];first.verify={file:'shared.md',contains:'ready'};
+  c.subscriptions.push({...first,id:'second',sessionId:'other'});
+  const a=host(c),b=host(c),agent=a.ctx.agents.get('target'),other=b.ctx.agents.get('target');other.session.id='other';
+  a.ctx.agents.get=id=>id==='target'?agent:other;
+  for(const h of [a,b])h.history.push({type:'turn/start',data:{turn:1}},{type:'step/start',data:{turn:1}});
+  const service=start(a.ctx,c,transport());t.after(()=>service.dispose());
+  await until(()=>a.sends.length===1&&b.sends.length===1);
+  writeFileSync(join(first.workspace,'shared.md'),'ready\nMCP-Event-Receipt: '+a.sends[0].id+'\n');
+  for(const h of [a,b])h.history.push({type:'turn/end',data:{turn:1,reason:{kind:'completed'}}});
+  await until(()=>service.status().subscriptions.every(x=>x.recent[0]?.task==='completed'));
+  assert.deepEqual(service.status().subscriptions.map(x=>x.recent[0].verification),['verified','failed']);
 });
 

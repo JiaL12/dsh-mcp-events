@@ -55,6 +55,7 @@ export function openStore(file, workspaces = []) {
         state TEXT NOT NULL CHECK(state IN ('pending','dispatching','delivered','rejected')),
         attempts INTEGER NOT NULL DEFAULT 0, reason TEXT, UNIQUE(subscription,key)
       );
+      CREATE INDEX IF NOT EXISTS events_wakes ON events(subscription) WHERE attempts>0;
       CREATE INDEX IF NOT EXISTS events_queue ON events(subscription,state,seq);
       CREATE TABLE IF NOT EXISTS tasks (
         message_id TEXT PRIMARY KEY REFERENCES events(message_id), started INTEGER NOT NULL,
@@ -103,13 +104,19 @@ export function openStore(file, workspaces = []) {
       });
     },
     next(id) {return queue.get(id);},
-    begin(id, key, baseline = null) {
-      transaction(() => {
+    begin(id, key, baseline = null, maxWakes) {
+      return transaction(() => {
         if (!lookup.get(id)?.enabled) throw new Error('CANCELLED');
+        if (maxWakes !== undefined) {
+          const used=statement('SELECT count(*) AS n FROM events WHERE subscription=? AND attempts>0').get(id).n;
+          const event=statement('SELECT attempts FROM events WHERE subscription=? AND key=?').get(id,key);
+          if (event?.attempts===0 && used>=maxWakes) return false;
+        }
         const changed = statement("UPDATE events SET state='dispatching', attempts=attempts+1, reason=NULL WHERE subscription=? AND key=? AND state IN ('pending','dispatching')").run(id,key);
         if (!changed.changes) throw new Error('EVENT_NOT_PENDING');
         statement('INSERT OR IGNORE INTO tasks(message_id,started,baseline) SELECT message_id,?,? FROM events WHERE subscription=? AND key=?').run(Date.now(),baseline,id,key);
         statement('UPDATE subscriptions SET last_wake=? WHERE id=?').run(Date.now(),id);
+        return true;
       });
     },
     finish(id,key,state,reason = null) {
