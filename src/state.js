@@ -43,8 +43,8 @@ export function openStore(file, workspaces = []) {
   try {
     exec('PRAGMA busy_timeout=800; PRAGMA locking_mode=EXCLUSIVE; PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON');
     const version = db.prepare('PRAGMA user_version').get().user_version;
-    if (![0,1,2].includes(version)) throw new Error('Unsupported queue database version');
-    transaction(() => exec(`
+    if (![0,1,2,3].includes(version)) throw new Error('Unsupported queue database version');
+    transaction(() => {exec(`
       CREATE TABLE IF NOT EXISTS subscriptions (
         id TEXT PRIMARY KEY, config TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
         cursor TEXT, cursor_gaps INTEGER NOT NULL DEFAULT 0, last_wake INTEGER NOT NULL DEFAULT 0
@@ -62,14 +62,21 @@ export function openStore(file, workspaces = []) {
         baseline TEXT, task TEXT NOT NULL DEFAULT 'tracking', verification TEXT NOT NULL DEFAULT 'pending',
         reason TEXT, hash TEXT
       );
-      PRAGMA user_version=2;
-    `));
+    `);
+      if (version < 3) exec(`
+        ALTER TABLE tasks ADD COLUMN contract INTEGER CHECK(contract IN (1,2));
+        ALTER TABLE tasks ADD COLUMN held INTEGER NOT NULL DEFAULT 0 CHECK(held IN (0,1));
+        UPDATE tasks SET held=1 WHERE task='tracking' OR reason='observation-timeout';
+        CREATE INDEX tasks_held ON tasks(message_id) WHERE held=1;
+        PRAGMA user_version=3;
+      `);
+    });
   } catch (error) {db.close(); throw error;}
 
   const statement = sql => db.prepare(sql);
   const lookup = statement('SELECT * FROM subscriptions WHERE id=?');
   const insert = statement("INSERT INTO events(subscription,key,data,received_at,message_id,state) VALUES(?,?,?,?,?,?) ON CONFLICT(subscription,key) DO NOTHING");
-  const queue = statement("SELECT * FROM events WHERE subscription=? AND state IN ('pending','dispatching') ORDER BY seq LIMIT 1");
+  const queue = statement("SELECT e.*,t.contract FROM events e LEFT JOIN tasks t USING(message_id) WHERE subscription=? AND state IN ('pending','dispatching') ORDER BY seq LIMIT 1");
   return {
     check(route) {
       checkStateLocation(file,[route.workspace]);
@@ -104,7 +111,7 @@ export function openStore(file, workspaces = []) {
       });
     },
     next(id) {return queue.get(id);},
-    begin(id, key, baseline = null, maxWakes) {
+    begin(id, key, baseline = null, maxWakes, contract = 2) {
       return transaction(() => {
         if (!lookup.get(id)?.enabled) throw new Error('CANCELLED');
         if (maxWakes !== undefined) {
@@ -114,7 +121,9 @@ export function openStore(file, workspaces = []) {
         }
         const changed = statement("UPDATE events SET state='dispatching', attempts=attempts+1, reason=NULL WHERE subscription=? AND key=? AND state IN ('pending','dispatching')").run(id,key);
         if (!changed.changes) throw new Error('EVENT_NOT_PENDING');
-        statement('INSERT OR IGNORE INTO tasks(message_id,started,baseline) SELECT message_id,?,? FROM events WHERE subscription=? AND key=?').run(Date.now(),baseline,id,key);
+        statement(`INSERT INTO tasks(message_id,started,baseline,contract,held)
+          SELECT message_id,?,?,?,1 FROM events WHERE subscription=? AND key=?
+          ON CONFLICT(message_id) DO UPDATE SET contract=coalesce(tasks.contract,excluded.contract)`).run(Date.now(),baseline,contract,id,key);
         statement('UPDATE subscriptions SET last_wake=? WHERE id=?').run(Date.now(),id);
         return true;
       });
@@ -123,18 +132,30 @@ export function openStore(file, workspaces = []) {
       if (!['delivered','rejected'].includes(state)) throw new Error('Invalid terminal state');
       statement("UPDATE events SET state=?,reason=? WHERE subscription=? AND key=? AND state IN ('pending','dispatching')").run(state,reason,id,key);
     },
-    tracking(id) {
-      return statement("SELECT t.*,e.state,e.key FROM tasks t JOIN events e USING(message_id) WHERE e.subscription=? AND t.task='tracking'").all(id);
+    held(id) {
+      return statement(`SELECT t.*,e.state,e.key,e.data,e.received_at FROM tasks t JOIN events e USING(message_id)
+        WHERE e.subscription=? AND t.held=1`).all(id);
     },
-    outcome(message,task,verification,reason,hash=null) {
-      statement("UPDATE tasks SET task=?,verification=?,reason=?,hash=? WHERE message_id=? AND task='tracking'").run(task,verification,reason,hash,message);
+    claims() {
+      return statement(`SELECT e.subscription,t.message_id,json_extract(s.config,'$.sessionId') AS sessionId,
+        json_extract(s.config,'$.workspace') AS workspace,json_extract(s.config,'$.verify.file') AS file
+        FROM tasks t JOIN events e USING(message_id) JOIN subscriptions s ON s.id=e.subscription WHERE t.held=1`).all();
+    },
+    release(message) {statement("UPDATE tasks SET held=0 WHERE message_id=? AND task<>'tracking'").run(message);},
+    settle(id,item,delivery,task,result,idle) {
+      transaction(() => {
+        const reason = delivery==='rejected' && result.reason==='observation-timeout' ? 'handoff-unconfirmed' : result.reason;
+        this.finish(id,item.key,delivery,delivery==='rejected' ? reason : null);
+        statement(`UPDATE tasks SET task=?,verification=?,reason=?,hash=?,held=? WHERE message_id=? AND task='tracking'`)
+          .run(task,result.verification,result.reason,result.hash ?? null,Number(!idle),item.message_id);
+      });
     },
     summary(id) {
       const totals = {pending:0,dispatching:0,delivered:0,rejected:0};
       for (const row of statement('SELECT state,count(*) AS count FROM events WHERE subscription=? GROUP BY state').iterate(id)) totals[row.state]=row.count;
       return totals;
     },
-    history(id, limit = 40) {return statement(`SELECT json_extract(e.data,'$.number') AS issue_number,e.data AS mapped_data,e.key,e.state,e.attempts,e.message_id,e.reason,e.received_at,t.task,t.verification,t.reason AS task_reason,t.hash FROM events e LEFT JOIN tasks t USING(message_id) WHERE e.subscription=? ORDER BY seq DESC LIMIT ?`).all(id,limit).reverse();},
+    history(id, limit = 40) {return statement(`SELECT json_extract(e.data,'$.number') AS issue_number,e.data AS mapped_data,e.key,e.state,e.attempts,e.message_id,e.reason,e.received_at,t.task,t.verification,t.reason AS task_reason,t.held,t.hash FROM events e LEFT JOIN tasks t USING(message_id) WHERE e.subscription=? ORDER BY seq DESC LIMIT ?`).all(id,limit).reverse();},
     close() {db.close();},
   };
 }

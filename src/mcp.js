@@ -92,7 +92,7 @@ export function eventsClient(endpoint, options = {}) {
     const id = ++serial;
     const metadata = {
       'io.modelcontextprotocol/protocolVersion': protocol,
-      'io.modelcontextprotocol/clientInfo': {name: 'dsh-mcp-events', version: '0.4.0-dev.3'},
+      'io.modelcontextprotocol/clientInfo': {name: 'dsh-mcp-events', version: '0.4.0-dev.4'},
       'io.modelcontextprotocol/clientCapabilities': {extensions: {[extension]: {}}},
     };
     const deadline = AbortSignal.timeout(requestTimeout);

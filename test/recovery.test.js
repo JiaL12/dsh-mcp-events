@@ -269,10 +269,115 @@ test('one shared report verifies only the event named by its receipt',async t=>{
   a.ctx.agents.get=id=>id==='target'?agent:other;
   for(const h of [a,b])h.history.push({type:'turn/start',data:{turn:1}},{type:'step/start',data:{turn:1}});
   const service=start(a.ctx,c,transport());t.after(()=>service.dispose());
-  await until(()=>a.sends.length===1&&b.sends.length===1);
-  writeFileSync(join(first.workspace,'shared.md'),'ready\nMCP-Event-Receipt: '+a.sends[0].id+'\n');
-  for(const h of [a,b])h.history.push({type:'turn/end',data:{turn:1,reason:{kind:'completed'}}});
+  await until(()=>a.sends.length+b.sends.length===1);
+  const writer=a.sends.length?a:b,otherHost=writer===a?b:a;
+  writeFileSync(join(first.workspace,'shared.md'),'ready\nMCP-Event-Receipt: '+writer.sends[0].id+'\n');
+  endTurn(writer);
+  await until(()=>otherHost.sends.length===1);
+  endTurn(otherHost);
   await until(()=>service.status().subscriptions.every(x=>x.recent[0]?.task==='completed'));
-  assert.deepEqual(service.status().subscriptions.map(x=>x.recent[0].verification),['verified','failed']);
+  assert.deepEqual(service.status().subscriptions.map(x=>x.recent[0].verification).sort(),['failed','verified']);
 });
 
+function twoTargets(c) {
+  const first=c.subscriptions[0];
+  c.subscriptions.push({...first,id:'second',sessionId:'other',endpoint:'http://127.0.0.1:3005/second'});
+  const a=host(c),b=host(c);
+  const primary=a.ctx.agents.get('target'),other=b.ctx.agents.get('target');
+  other.session.id='other';
+  a.ctx.agents.get=id=>id==='target'?primary:other;
+  const server=transport();
+  const fetch=async(url,init)=>{
+    if(String(url).endsWith('/second') && JSON.parse(init.body).method==='events/poll')await until(()=>a.sends.length===1);
+    return server.fetch(url,init);
+  };
+  return {a,b,primary,other,fetch};
+}
+const beginTurn=h=>h.history.push({type:'turn/start',data:{turn:1}},{type:'step/start',data:{turn:1}});
+const endTurn=h=>h.history.push({type:'turn/end',data:{turn:1,reason:{kind:'completed'}}});
+
+test('expired restart reconciles a persisted successful turn before timeout in either subscription mode',async t=>{
+  for(const paused of [false,true]){
+    const c=config();c.taskTimeoutMs=1000;
+    const h=host(c,{flush:false});beginTurn(h);
+    let s=start(h.ctx,c,transport());t.after(()=>s.dispose());
+    await until(()=>h.sends.length===1);
+    if(paused)await s.cancel('issue');
+    await s.dispose();endTurn(h);
+    await sleep(1050);
+    h.ctx.sessions.flush=async()=>true;
+    s=start(h.ctx,c,transport());
+    await until(()=>['completed','unknown'].includes(s.status().subscriptions[0].recent[0]?.task));
+    const row=s.status().subscriptions[0].recent[0];
+    assert.deepEqual([row.state,row.task,h.sends.length],['delivered','completed',1]);
+    await s.dispose();
+  }
+});
+
+test('a timed-out but running Session retains capacity through pause and restart until native idle',async t=>{
+  const c=config();c.maxConcurrent=1;c.taskTimeoutMs=1000;
+  const {a,b,primary,fetch}=twoTargets(c);
+  const send=primary.followup;
+  primary.followup=m=>{primary.status='running';send(m);};
+  let s=start(a.ctx,c,{fetch});t.after(()=>s.dispose());
+  await until(()=>a.sends.length===1);
+  await s.cancel('issue');
+  await until(()=>s.status().subscriptions[0].recent[0]?.task==='unknown');
+  await s.dispose();s=start(a.ctx,c,{fetch});
+  await until(()=>s.status().subscriptions[1].recent.length>0);
+  await sleep(450);
+  assert.equal(b.sends.length,0);
+  primary.status='idle';
+  await until(()=>b.sends.length===1);
+});
+
+test('two writers of the same verified file can both verify their own report',async t=>{
+  const {writeFileSync}=await import('node:fs');
+  const c=config();c.maxConcurrent=2;
+  const route=c.subscriptions[0];route.verify={file:'report.md',contains:'ready'};
+  const {a,b,primary,other,fetch}=twoTargets(c);
+  for(const [h,agent] of [[a,primary],[b,other]]){
+    const send=agent.followup;
+    agent.followup=m=>{beginTurn(h);send(m);writeFileSync(join(route.workspace,'report.md'),'ready\nMCP-Event-Receipt: '+m.id);};
+  }
+  const s=start(a.ctx,c,{fetch});t.after(()=>s.dispose());
+  await until(()=>s.status().subscriptions[1].recent.length>0);
+  await sleep(350);
+  assert.equal(b.sends.length,0,'second writer must wait for first verification');
+  endTurn(a);await until(()=>b.sends.length===1);endTurn(b);
+  await until(()=>s.status().subscriptions.every(x=>x.recent[0]?.task==='completed'));
+  assert.deepEqual(s.status().subscriptions.map(x=>x.recent[0].verification),['verified','verified']);
+});
+
+test('upgrade honors the actual contract of both pre-versioned report writers',async t=>{
+  const {DatabaseSync}=await import('node:sqlite');
+  const {writeFileSync}=await import('node:fs');
+  for(const legacy of [true,false]){
+    const c=config();const route=c.subscriptions[0];route.verify={file:'old.md',contains:'ready'};
+    const h=host(c);beginTurn(h);
+    let s=start(h.ctx,c,transport());t.after(()=>s.dispose());
+    await until(()=>h.sends.length===1);await s.dispose();
+    const m=h.sends[0];
+    if(legacy)h.history.find(e=>e.type==='user/message').data={...m,content:[{type:'text',text:m.content[0].text.replace(/^Result verification requires .*\n/m,'')}]};
+    const db=new DatabaseSync(c.statePath);
+    // Recreate the exact unversioned dev.2/dev.3 task table.
+    db.exec("CREATE TABLE old_tasks(message_id TEXT PRIMARY KEY REFERENCES events(message_id),started INTEGER NOT NULL,baseline TEXT,task TEXT NOT NULL DEFAULT 'tracking',verification TEXT NOT NULL DEFAULT 'pending',reason TEXT,hash TEXT); INSERT INTO old_tasks SELECT message_id,started,baseline,task,verification,reason,hash FROM tasks; DROP TABLE tasks; ALTER TABLE old_tasks RENAME TO tasks; PRAGMA user_version=2");
+    db.close();
+    writeFileSync(join(route.workspace,'old.md'),'ready');endTurn(h);
+    s=start(h.ctx,c,transport());
+    await until(()=>s.status().subscriptions[0].recent[0]?.task==='completed');
+    assert.equal(s.status().subscriptions[0].recent[0].verification,legacy?'verified':'failed');
+    await s.dispose();
+  }
+});
+
+
+test('independent reports can run concurrently in the same workspace',async t=>{
+  const c=config();c.maxConcurrent=2;
+  c.subscriptions[0].verify={file:'first.md',contains:'ready'};
+  const {a,b,fetch}=twoTargets(c);
+  c.subscriptions[1].verify={file:'second.md',contains:'ready'};
+  const s=start(a.ctx,c,{fetch});t.after(()=>s.dispose());
+  await until(()=>a.sends.length===1 && b.sends.length===1);
+  assert(s.status().subscriptions.every(x=>x.recent[0]?.task==='tracking'));
+});

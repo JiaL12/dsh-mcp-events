@@ -2,6 +2,8 @@
 
 V0.4 本地开发预览，适配 Desktop 0.2.2-rc.5。在「插件 → dsh-mcp-events → 包含的组件 → dsh-mcp-events」打开控制页。先保存连接地址和凭证名称，再发现 Poll 事件，选择事件、会话、工作区及沙箱。默认仅记录事件。需要自动执行时，勾选唤醒并填写固定任务；可选择在会话缺失时创建。暂停保留游标和待办。历史分列展示投递、任务和文件验证。配置验证时，填写工作区内的文件名和报告必须包含的文字。
 
+升级到 dev.4 会迁移队列数据库。需要回退时，请在停用插件后先备份数据库。旧版在途任务按实际发出的指令验收。观察超时后，仍在运行的宿主会话继续占用并发名额。同一工作区内写同一验证文件的任务会依次执行。
+
 ## 从 Issue 到诊断报告
 
 维护者可以约定：测试仓库收到新 Issue 时，唤醒一个专用 DSH 会话，读取该 Issue，然后在本地写一份诊断报告。例如，报告可以把“空标题会报错”拆成用户观察到的行为、可能的原因和需要补的回归测试。
@@ -17,7 +19,7 @@ V0.3 验收使用 GitHub 对真实测试 Issue 的重新投递。DeepSeek Flash 
 ```powershell
 .\scripts\install.ps1
 # 已有压缩包时
-.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.4.0-dev.3.tgz
+.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.4.0-dev.4.tgz
 ```
 
 首次使用请先打开一次 Desktop，使其初始化 profile，等任务结束后完全退出再安装。默认安装到 desktop profile，初始订阅为空。要在隔离目录试装，在新的 PowerShell 中把 `DSH_HOME` 指到新目录后执行。SDK 用户可加 `-Profile sdk`。全新的独立目录优先用自动初始化的 SDK profile。

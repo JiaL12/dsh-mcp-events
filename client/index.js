@@ -131,11 +131,13 @@ const words = {
   polling:['Polling','轮询中'],cancelled:['Paused','已暂停'],blocked:['Blocked','已阻塞'],backoff:['Reconnecting','重连中'],discovering:['Discovering','发现中'],
   pending:['Pending','待投递'],dispatching:['Dispatching','投递中'],delivered:['Delivered','已送达'],rejected:['Rejected','已拦截'],
   tracking:['Tracking','跟踪中'],completed:['Completed','已完成'],failed:['Failed','失败'],verified:['Verified','已验证'],unknown:['Unknown','结果未知'],
+  'awaiting-idle':['Waiting for host idle before releasing capacity','等待宿主空闲后释放名额'],'report-in-use':['Waiting for report verification','等待前一任务验收同一报告'],
+  'legacy-file-rule-matched':['Matched original file rule','符合投递时的旧文件规则'],'unknown-verification-contract':['Original verification instructions unavailable','无法确认投递时的验证规则'],
   'receipt-mismatch':['Receipt does not match this delivery','报告回执与本次投递不匹配'],'file-rule-matched':['Changed file matched','文件已更新并匹配规则'],'file-rule-unmet':['File rule unmet','文件未通过规则'],
   'observe-only':['Recorded only','仅记录'],'session-unavailable':['Waiting for Session','等待会话'],'session-busy':['Session busy','会话忙碌'],
   'policy-denied':['Workspace or sandbox mismatch','工作区或沙箱不匹配'],'task-in-progress':['Waiting for another task','等待前序任务'],
   'handoff-unconfirmed':['Handoff uncertain','投递结果未知'],'issue-policy':['Outside Issue policy','不符合 Issue 授权规则'],
-  'activation-retry-limit':['Activation retries exhausted','会话恢复重试已用尽'],'observation-timeout':['Observation timed out','等待回合结果超时'],
+  'activation-retry-limit':['Activation retries exhausted','会话恢复重试已用尽'],'observation-timeout':['Observation ended at the deadline','到期结束结果观察'],
   created:['Session created','已创建会话'],restored:['Session restored','已恢复会话'],
   'not-configured':['No verifier','未配置验证'], 'not-run':['Not run','未执行'], none:['—','—']
 };
@@ -248,7 +250,7 @@ function Page({form,t,api}) {
     h('section',null,h('h4',null,t('history'),selected?' · '+selected.id:''),selected?.recent?.length?h('div',{className:'scroll'},h('table',null,
       h('thead',null,h('tr',null,...['received','identity','delivery','task','result','reason'].map(k=>h('th',{key:k},t(k))))),
       h('tbody',null,...[...selected.recent].reverse().map(row=>h('tr',{key:row.key},h('td',{title:row.key},new Date(row.received_at).toLocaleString()),h('td',{title:row.key},h('details',null,h('summary',null,row.issue_number?'#'+row.issue_number:row.key.slice(0,10)),h('pre',null,JSON.stringify(JSON.parse(row.mapped_data??'{}'),null,2)))),
-        h('td',null,label(row.reason==='observe-only'?'observe-only':row.reason==='handoff-unconfirmed'?'unknown':row.state)),h('td',null,label(row.task)),h('td',{title:row.hash??''},label(row.verification)),h('td',null,label(row.reason??row.task_reason))))))):h('p',{className:'muted'},t('noHistory'))),
+        h('td',null,label(row.reason==='observe-only'?'observe-only':row.reason==='handoff-unconfirmed'?'unknown':row.state)),h('td',null,label(row.task)),h('td',{title:row.hash??''},label(row.verification)),h('td',null,[label(row.reason??row.task_reason),...(row.held && row.task!=='tracking'?[t('awaiting-idle')]:[])].join(' · '))))))):h('p',{className:'muted'},t('noHistory'))),
     h('details',{className:'editor'},h('summary',null,t('sourceSetup')),
       ...connections.map(c=>h('div',{key:c.id},h('strong',null,c.id),' · ',h('code',null,c.endpoint))),
       h('div',{className:'fields'},field('id','cid',source,editSource),field('endpoint','endpoint',source,editSource),field('bearerRef','credential',source,editSource)),
