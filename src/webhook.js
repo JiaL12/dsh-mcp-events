@@ -25,13 +25,19 @@ function authenticate(headers,body,key) {
 export async function webhook({route,descriptor,client,signal,secret,commit,cursor,notice,ready}) {
   const {url,port,secretRef}=route.webhook;
   if(!route.bearerRef)throw new McpError('WEBHOOK_AUTH_REQUIRED');
-  const token=await resolveCredential(()=>secret(secretRef),AbortSignal.any([signal,AbortSignal.timeout(10000)]));
-  if(!/^whsec_[A-Za-z0-9+/]+={0,2}$/.test(token??''))throw new McpError('INVALID_SIGNING_SECRET');
-  const key=Buffer.from(token.slice(6),'base64');
-  if(key.length<24||key.length>64||key.toString('base64')!==token.slice(6))throw new McpError('INVALID_SIGNING_SECRET');
+  async function credential(active) {
+    const token=await resolveCredential(()=>secret(secretRef),AbortSignal.any([active,AbortSignal.timeout(10000)]));
+    if(typeof token!=='string'||token.length>94||!/^whsec_[A-Za-z0-9+/]+={0,2}$/.test(token))throw new McpError('INVALID_SIGNING_SECRET');
+    const key=Buffer.from(token.slice(6),'base64');
+    if(key.length<24||key.length>64||key.toString('base64')!==token.slice(6)){
+      key.fill(0);throw new McpError('INVALID_SIGNING_SECRET');
+    }
+    return {token,key};
+  }
+  let {token,key}=await credential(signal);
   const controller=new AbortController();
   const active=AbortSignal.any([controller.signal,signal]);
-  let subscription,refreshing=false,revision=0;
+  let subscription,refreshing=false,revision=0,credentialLost=false;
   const server=createServer({requestTimeout:10000,headersTimeout:10000},async(req,res)=>{
     const reply=(status,value)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(value??{}));};
     try {
@@ -70,6 +76,12 @@ export async function webhook({route,descriptor,client,signal,secret,commit,curs
     await new Promise((ok,fail)=>{server.once('error',fail);server.listen(port,'127.0.0.1',ok);});
     while(true){
       active.throwIfAborted();
+      if(subscription){
+        // Renew against the current host credential. The upstream knows the
+        // callback key only from this registration and cannot detect rotation.
+        const next=await credential(active);
+        key.fill(0);key=next.key;token=next.token;
+      }
       const before=revision;
       refreshing=true;
       let result;
@@ -87,11 +99,19 @@ export async function webhook({route,descriptor,client,signal,secret,commit,curs
       if(result.deliveryStatus?.lastError)notice('CALLBACK_DELIVERY_ERROR');
       await sleep(Math.min(3600000,Math.max(1,Math.floor(delay*0.75))),undefined,{signal:active});
     }
-  }catch(e){if(controller.signal.aborted)throw controller.signal.reason;throw e;}
+  }catch(e){
+    if(controller.signal.aborted)throw controller.signal.reason;
+    if(subscription && !signal.aborted && e.code==='INVALID_SIGNING_SECRET'){
+      credentialLost=true;
+      // Close durable admission before waiting for upstream cleanup.
+      commit({events:[],cursor:cursor(),controlOnly:true,terminate:true});
+    }
+    throw e;
+  }
   finally {
     controller.abort();server.closeAllConnections();
     if(server.listening)await new Promise(ok=>server.close(ok));
-    if(subscription && signal.aborted)try{await client.unsubscribe(descriptor,route.args,url,AbortSignal.timeout(3000));}catch{notice('UNSUBSCRIBE_UNCONFIRMED');}
+    if(subscription && (signal.aborted||credentialLost))try{await client.unsubscribe(descriptor,route.args,url,AbortSignal.timeout(3000));}catch{notice('UNSUBSCRIBE_UNCONFIRMED');}
     key.fill(0);
   }
 }

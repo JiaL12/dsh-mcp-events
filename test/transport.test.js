@@ -25,10 +25,10 @@ test('authenticated webhook challenge, renewal, raw-byte signature, isolation an
     followup(message){sent.push(message.id);history.push({type:'user/message',data:message});}};
   ctx.agents={get:()=>agent,withoutInitiator:fn=>fn()};ctx.sessions={flush:async()=>true};
   ctx.sandboxPolicy={resolve:()=>({workspaceRoot:workspace,mode:'read-only'})};
-  const grants=[],challenges=[];let unsub=0;
-  async function post(id,p,{age=0,sub='sub1',invalid=false}={}){
+  const grants=[],challenges=[];let unsub=0,upstreamKey=key;
+  async function post(id,p,{age=0,sub='sub1',invalid=false,signWith=upstreamKey}={}){
     const body=JSON.stringify(p),ts=String(Math.floor(Date.now()/1000)-age);
-    const sig=createHmac('sha256',invalid?randomBytes(32):key).update(id+'.'+ts+'.'+body).digest('base64');
+    const sig=createHmac('sha256',invalid?randomBytes(32):signWith).update(id+'.'+ts+'.'+body).digest('base64');
     return fetch('http://127.0.0.1:'+port+'/hooks/lab',{method:'POST',headers:{'content-type':'application/json',
       'webhook-id':id,'webhook-timestamp':ts,'webhook-signature':'v1,'+sig,'x-mcp-subscription-id':sub},body});
   }
@@ -38,7 +38,9 @@ test('authenticated webhook challenge, renewal, raw-byte signature, isolation an
     if(method==='server/discover')result={capabilities:{extensions:{[extension]:{}}}};
     if(method==='events/list')result={events:[{name,inputSchema:{type:'object'},delivery:['webhook']}]};
     if(method==='events/subscribe'){
-      assert.equal(params.delivery.url,url);assert.equal(params.delivery.secret,'whsec_'+key.toString('base64'));
+      assert.equal(params.delivery.url,url);
+      assert(params.delivery.secret.startsWith('whsec_'));
+      upstreamKey=Buffer.from(params.delivery.secret.slice(6),'base64');
       const nonce=randomBytes(12).toString('hex');
       const response=await post(nonce,{type:'verification',challenge:nonce});assert.deepEqual(await response.json(),{challenge:nonce});
       assert.equal((await post('repeat_'+nonce,{type:'verification',challenge:nonce})).status,409);
@@ -79,9 +81,16 @@ test('authenticated webhook challenge, renewal, raw-byte signature, isolation an
   // callback credential must also close admission for that existing backlog.
   agent.status='running';
   await host.resume('lab');await until(()=>row().status==='connected');
-  await host.dispose();signingValue='';host=launch();
+  const replacement=randomBytes(32);
+  signingValue='whsec_'+replacement.toString('base64');
+  const previousGrants=grants.length;
+  await until(()=>upstreamKey.equals(replacement)&&grants.length>previousGrants);
+  assert.equal((await post('old-key',event,{signWith:key})).status,401);
+  assert.equal((await post('new-key',event)).status,200);
+  signingValue='';
   await until(()=>row().status==='blocked');
   assert.equal(row().lastError,'INVALID_SIGNING_SECRET');
+  assert.equal(unsub,3,'the existing upstream callback is cancelled on local credential loss');
   assert.equal(host.pendingDisposition('lab').events,1);
   await host.dispose();host=launch();
   assert.equal(row().status,'cancelled');
