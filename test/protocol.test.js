@@ -1,0 +1,51 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {eventsClient,extension} from '../src/mcp.js';
+import manifest from '../package.json' with {type:'json'};
+
+const rpc=(id,result)=>Response.json({jsonrpc:'2.0',id,result:{resultType:'complete',...result}});
+const descriptor={name:'jobs',routing:new Map()};
+
+test('routing header annotations use HTTP token names only on static property paths',async()=>{
+  const field={type:'string','x-mcp-header':'Tenant_Region'};
+  const valid={type:'object',properties:{scope:{type:'object',properties:{region:field}}},
+    examples:[{'x-mcp-header':'example data'}]};
+  const invalid=[{type:'array',items:field},{oneOf:[{properties:{x:field}}]},
+    {type:'object',$defs:{unreachable:field}},{properties:{x:field,y:{...field,'x-mcp-header':'tenant_region'}}}];
+  const warnings=[];
+  const c=eventsClient('http://localhost:1',{fetch:async(_,init)=>{
+    const {method,params,id}=JSON.parse(init.body);
+    assert.equal(params._meta['io.modelcontextprotocol/clientInfo'].version,manifest.version);
+    if(method==='server/discover')return rpc(id,{capabilities:{extensions:{[extension]:{}}}});
+    if(method==='events/list')return rpc(id,{events:[valid,...invalid].map((schema,i)=>({name:'event'+i,inputSchema:schema,delivery:['poll']}))});
+    assert.equal(init.headers['Mcp-Param-tenant_region'],'=?base64?'+Buffer.from('east coast ').toString('base64')+'?=');
+    return rpc(id,{events:[],hasMore:false,truncated:false,nextPollMs:2000});
+  }});
+  const catalog=await c.discover(undefined,code=>warnings.push(code));
+  assert.deepEqual([...catalog.keys()],['event0']);
+  assert.deepEqual(warnings,invalid.map(()=>'INVALID_EVENT_HEADER'));
+  await c.poll(catalog.get('event0'),{scope:{region:'east coast '}},null);
+});
+
+test('Push preserves terminal JSON-RPC errors over SSE including split CRLF and CR-only framing',async()=>{
+  for(const eol of ['\r','\n','\r\n']){
+    const client=eventsClient('http://localhost:1',{fetch:async(_,init)=>{
+      const {id}=JSON.parse(init.body);
+      const active={jsonrpc:'2.0',method:'notifications/events/active',params:{heartbeatMs:30000,truncated:false,
+        _meta:{'io.modelcontextprotocol/subscriptionId':id}}};
+      const denied={jsonrpc:'2.0',id,error:{code:-32024,message:'Forbidden'}};
+      const bytes=Buffer.from([active,denied].map(o=>'data: '+JSON.stringify(o)+eol+eol).join(''));
+      return new Response(new ReadableStream({start(c){for(const b of bytes)c.enqueue(Uint8Array.of(b));c.close();}}),
+        {headers:{'content-type':'text/event-stream; charset=utf-8'}});
+    }});
+    const frames=[];
+    await assert.rejects(client.stream(descriptor,{},null,new AbortController().signal,x=>frames.push(x)),{code:-32024});
+    assert.equal(frames.length,1);
+  }
+});
+
+test('a changed Webhook subscription schema requests rediscovery',async()=>{
+  const client=eventsClient('https://example.invalid/mcp',{fetch:async(_,init)=>Response.json({jsonrpc:'2.0',
+    id:JSON.parse(init.body).id,error:{code:-32026,message:'Unsupported',data:{reason:'schema_changed',feature:'inputSchema'}}})});
+  await assert.rejects(client.subscribe(descriptor,{}, {mode:'webhook'},null),{code:'EVENT_CATALOG_CHANGED'});
+});

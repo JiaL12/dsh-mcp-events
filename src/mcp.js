@@ -1,3 +1,4 @@
+import manifest from '../package.json' with {type:'json'};
 import {readStream} from './stream.js';
 export const protocol = '2026-07-28';
 export const extension = 'io.modelcontextprotocol/events';
@@ -40,18 +41,37 @@ function headerValue(value) {
   return `=?base64?${Buffer.from(text).toString('base64')}?=`;
 }
 
-function routingParameters(schema, path = [], found = new Map()) {
-  if (!record(schema) || path.length > 16) throw new McpError('INVALID_EVENT_SCHEMA');
-  if (Object.hasOwn(schema, 'x-mcp-header')) {
-    const header = schema['x-mcp-header'];
-    if (!path.length || typeof header !== 'string' || !/^[a-z0-9-]+$/i.test(header) || header.length > 80 || !['string', 'integer', 'boolean'].includes(schema.type) || found.has(header.toLowerCase())) {
-      throw new McpError('INVALID_EVENT_HEADER');
+// Only a chain of properties produces a stable instance path. Other JSON
+// Schema applicators still need inspection to reject misplaced annotations.
+// Literal data in examples, defaults, enum and const are never subschemas.
+const schemaMaps=['$defs','definitions','patternProperties','dependentSchemas','dependencies'];
+const schemaSingles=['items','additionalItems','additionalProperties','unevaluatedProperties','unevaluatedItems',
+  'contains','propertyNames','not','if','then','else','contentSchema'];
+const schemaLists=['oneOf','allOf','anyOf','prefixItems'];
+const fieldName=/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+function routingParameters(root) {
+  if (!record(root)) throw new McpError('INVALID_EVENT_SCHEMA');
+  const found=new Map();
+  let nodes=0;
+  function visit(schema,path,depth) {
+    if (!record(schema)) return;
+    if (++nodes>4096 || depth>32) throw new McpError('INVALID_EVENT_SCHEMA');
+    if (Object.hasOwn(schema,'x-mcp-header')) {
+      const header=schema['x-mcp-header'];
+      if (!path?.length || typeof header!=='string' || header.length>80 || !fieldName.test(header) ||
+          !['string','integer','boolean'].includes(schema.type) || found.has(header.toLowerCase()))
+        throw new McpError('INVALID_EVENT_HEADER');
+      found.set(header.toLowerCase(),{path,type:schema.type});
     }
-    found.set(header.toLowerCase(), {path, type: schema.type});
+    if(record(schema.properties))for(const [key,child] of Object.entries(schema.properties))
+      visit(child,path && [...path,key],depth+1);
+    for(const keyword of schemaMaps)
+      if(record(schema[keyword]))for(const child of Object.values(schema[keyword]))visit(child,null,depth+1);
+    for(const keyword of schemaSingles)visit(schema[keyword],null,depth+1);
+    for(const keyword of schemaLists.concat('items'))
+      if(Array.isArray(schema[keyword]))for(const child of schema[keyword])visit(child,null,depth+1);
   }
-  if (record(schema.properties)) {
-    for (const [key, child] of Object.entries(schema.properties)) routingParameters(child, [...path, key], found);
-  }
+  visit(root,[],0);
   return found;
 }
 
@@ -81,9 +101,9 @@ async function boundedText(response) {
 
 function parseReply(text, type, id) {
   try {
-    if (type.startsWith('application/json')) return JSON.parse(text);
-    if (type.startsWith('text/event-stream')) {
-      for (const block of text.split(/\r?\n\r?\n/)) {
+    if (type==='application/json') return JSON.parse(text);
+    if (type==='text/event-stream') {
+      for (const block of text.replace(/\r\n?/g,'\n').split('\n\n')) {
         const data = block.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => line.slice(5).replace(/^ /, '')).join('\n');
         if (!data) continue;
         const message = JSON.parse(data);
@@ -125,7 +145,7 @@ export function eventsClient(endpoint, options = {}) {
     const id = ++serial;
     const metadata = {
       'io.modelcontextprotocol/protocolVersion': protocol,
-      'io.modelcontextprotocol/clientInfo': {name: 'dsh-mcp-events', version: '0.6.0-dev.1'},
+      'io.modelcontextprotocol/clientInfo': {name: 'dsh-mcp-events', version: manifest.version},
       'io.modelcontextprotocol/clientCapabilities': {extensions: {[extension]: {}}},
     };
     const deadline = AbortSignal.timeout(requestTimeout);
@@ -147,10 +167,12 @@ export function eventsClient(endpoint, options = {}) {
       const wait = header && /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header ?? '') - Date.now();
       throw new McpError(`HTTP_${response.status}`, Number.isFinite(wait) ? Math.max(0,Math.min(2_147_483_647,wait)) : undefined);
     }
-    if (stream && response.ok && response.headers.get('content-type')?.startsWith('text/event-stream')) return readStream(response,id,stream,McpError);
-    const answer = parseReply(await boundedText(response), response.headers.get('content-type') ?? '', id);
+    const contentType=(response.headers.get('content-type')??'').split(';')[0].trim().toLowerCase();
+    const answer = stream && response.ok && contentType==='text/event-stream'
+      ? await readStream(response,id,stream,McpError)
+      : parseReply(await boundedText(response),contentType,id);
     if (!record(answer) || answer.jsonrpc !== '2.0' || answer.id !== id) throw new McpError('UNMATCHED_JSON_RPC_RESPONSE');
-    if (record(answer.error) && Number.isInteger(answer.error.code)) throw new McpError(method==='events/poll' && catalogChange(answer.error) ? 'EVENT_CATALOG_CHANGED' : answer.error.code);
+    if (record(answer.error) && Number.isInteger(answer.error.code)) throw new McpError(catalogChange(answer.error) ? 'EVENT_CATALOG_CHANGED' : answer.error.code);
     if (!response.ok || !record(answer.result)) throw new McpError(`HTTP_${response.status}`);
     return answer.result;
   }
