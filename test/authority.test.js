@@ -27,7 +27,7 @@ function setup(){
         hasMore:false,truncated:false,nextPollMs:1000};
     return Response.json({jsonrpc:'2.0',id,result:{resultType:'complete',...result}});
   }
-  return {ctx,agent,sends,launch:()=>start(ctx,config,{fetch}),setRevoked:value=>{revoked=value;}};
+  return {ctx,agent,sends,route,config,launch:()=>start(ctx,config,{fetch}),setRevoked:value=>{revoked=value;}};
 }
 
 async function until(fn){for(let i=0;i<200;i++){if(fn())return;await delay(25);}assert.fail('condition timed out');}
@@ -56,4 +56,16 @@ test('restoring a cold native subagent never delivers the queued event',async t=
   const runtime=f.launch();t.after(()=>runtime.dispose());
   await until(()=>restores>0 && runtime.status().subscriptions[0].waiting==='session-unavailable');
   assert.deepEqual(f.sends,[]);assert.equal(runtime.status().subscriptions[0].queue.pending,1);
+});
+
+test('route workspaces must have a stable absolute local root',()=>{
+  const {route,config,ctx}=setup();
+  route.workspace='relative/work';
+  assert.throws(()=>start(ctx,config),/absolute local workspace/);
+  if(process.platform==='win32'){
+    for(const value of ['/workspace','//host.invalid/share/work','C:/work:stream']){
+      route.workspace=value;
+      assert.throws(()=>start(ctx,config),/local drive path/);
+    }
+  }
 });

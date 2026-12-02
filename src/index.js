@@ -23,9 +23,12 @@ const record = value => value !== null && typeof value === 'object' && !Array.is
 const validId = value => typeof value === 'string' && safeId.test(value);
 const errorCode = error => error instanceof McpError ? error.code : error?.name === 'TimeoutError' ? 'TIMEOUT' : error?.message === 'QUEUE_CAPACITY' ? 'QUEUE_CAPACITY' : 'LOCAL_OR_TRANSPORT_ERROR';
 
+const localDrive=path=>/^[a-z]:[\\/]/i.test(path) && !path.slice(2).includes(':');
 function localDirectory(value) {
   if (typeof value !== 'string' || !isAbsolute(value) || value.startsWith('\\\\') || value.includes('\0')) throw new Error('Expected an absolute local workspace directory');
+  if(process.platform==='win32' && !localDrive(value))throw Error('Use a local drive path for the workspace');
   const resolved = realpathSync.native(value);
+  if(process.platform==='win32' && !localDrive(resolved))throw Error('Workspace must resolve to a local drive');
   if (!statSync(resolved).isDirectory()) throw new Error('Expected a workspace directory');
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
