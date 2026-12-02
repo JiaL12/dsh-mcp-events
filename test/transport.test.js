@@ -18,7 +18,8 @@ test('authenticated webhook challenge, renewal, raw-byte signature, isolation an
   const folder=mkdtempSync(join(tmpdir(),'transport-')),workspace=join(folder,'work');mkdirSync(workspace);
   const route={id:'lab',event:name,endpoint:'http://127.0.0.1:1/mcp',transport:'webhook',bearerRef:'AUTH',
     webhook:{url,port,path:'/hooks/lab',secretRef:'SIGN'},sessionId:'lab',workspace,sandboxMode:'read-only',wake:true,instruction:'Record this test event.'};
-  const ctx={get:()=>({resolve:async k=>({value:k==='SIGN'?'whsec_'+key.toString('base64'):'test-bearer'})})};
+  let signingValue='whsec_'+key.toString('base64');
+  const ctx={get:()=>({resolve:async k=>({value:k==='SIGN'?signingValue:'test-bearer'})})};
   const sent=[],history=[];
   const agent={status:'idle',inbox:{nextTurn:[]},session:{id:'lab',header:{cwd:workspace},snapshotEvents:()=>history},
     followup(message){sent.push(message.id);history.push({type:'user/message',data:message});}};
@@ -74,6 +75,16 @@ test('authenticated webhook challenge, renewal, raw-byte signature, isolation an
   assert.equal(row().recent.length,2);
   assert(await host.cancel('lab'));assert.equal(unsub,2);
   await assert.rejects(post('after',event));
+  // An upstream grant existed when this event entered SQLite. Losing the
+  // callback credential must also close admission for that existing backlog.
+  agent.status='running';
+  await host.resume('lab');await until(()=>row().status==='connected');
+  await host.dispose();signingValue='';host=launch();
+  await until(()=>row().status==='blocked');
+  assert.equal(row().lastError,'INVALID_SIGNING_SECRET');
+  assert.equal(host.pendingDisposition('lab').events,1);
+  await host.dispose();host=launch();
+  assert.equal(row().status,'cancelled');
 });
 
 test('missing Push heartbeat aborts the stream, ignoring SSE comment traffic',async()=>{

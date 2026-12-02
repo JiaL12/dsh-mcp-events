@@ -75,9 +75,11 @@ export async function acquire(state,{client,secret,preference,store,note,errorCo
         if (signal.aborted) break;
         const code=errorCode(error);
         state.pollError=code;
-        if(['EVENT_TERMINATED','HTTP_401','HTTP_403','STDIO_CREDENTIAL_UNAVAILABLE','MISSING_OR_INVALID_BEARER',-32024].includes(code))store.setEnabled(route.id,false);
+        const denied=['EVENT_TERMINATED','HTTP_401','HTTP_403',-32024,'STDIO_CREDENTIAL_UNAVAILABLE',
+          'STDIO_INVALID_ENV','MISSING_OR_INVALID_BEARER','WEBHOOK_AUTH_REQUIRED','INVALID_SIGNING_SECRET'].includes(code);
+        if(denied)store.setEnabled(route.id,false);
         note(state,'transport-error',{code});
-        if (state.status==='blocked' || ['HTTP_401','HTTP_403',-32024,-32601,-32602,-32023,-32026,'EVENTS_NOT_ADVERTISED','EVENT_TERMINATED','WEBHOOK_AUTH_REQUIRED','INVALID_SIGNING_SECRET','TRANSPORT_UNAVAILABLE','INVALID_HEADER_ARGUMENT','STDIO_CREDENTIAL_UNAVAILABLE','MISSING_OR_INVALID_BEARER'].includes(code)) {
+        if (denied || state.status==='blocked' || [-32601,-32602,-32023,-32026,'EVENTS_NOT_ADVERTISED','TRANSPORT_UNAVAILABLE','INVALID_HEADER_ARGUMENT'].includes(code)) {
           state.status='blocked';
         } else {
           descriptor=undefined;
