@@ -36,6 +36,12 @@ export function eventEndpoint(value) {
   return url.href;
 }
 
+// Remote event names are wire strings, separate from local route/session IDs.
+export function validEventName(name) {
+  return typeof name==='string' && name.trim().length>0 && name.length<=256 &&
+    !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(name);
+}
+
 function headerValue(value) {
   const text = String(value);
   if (/^[\x20-\x7e\t]*$/.test(text) && text === text.trim() && !/^=\?base64\?.*\?=$/.test(text)) return text;
@@ -189,7 +195,9 @@ export function eventsClient(endpoint, options = {}) {
         const result = await request('events/list', cursor === undefined ? {} : {cursor}, signal);
         if (result.resultType !== 'complete' || !Array.isArray(result.events)) throw new McpError('INVALID_EVENT_CATALOG');
         for (const event of result.events) {
-          if (!record(event) || typeof event.name !== 'string' || !event.name.length || event.name.length > 256 || !Array.isArray(event.delivery)) throw new McpError('INVALID_EVENT_DESCRIPTOR');
+          if (!record(event) || !validEventName(event.name) || !Array.isArray(event.delivery)) {
+            rejected('INVALID_EVENT_DESCRIPTOR');continue;
+          }
           if(catalog.size>=256) throw new McpError('CATALOG_SIZE_LIMIT');
           if (catalog.has(event.name)) throw new McpError('DUPLICATE_EVENT_DESCRIPTOR');
           try {

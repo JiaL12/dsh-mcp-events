@@ -69,3 +69,9 @@ test('route workspaces must have a stable absolute local root',()=>{
     }
   }
 });
+
+test('a namespaced remote event can be authorized with a simple local route ID',async t=>{
+  const f=setup();f.route.event='lab/experiment done';const runtime=f.launch();
+  t.after(()=>runtime.dispose());
+  assert.equal(runtime.status().subscriptions[0].id,'route');
+});

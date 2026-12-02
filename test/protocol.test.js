@@ -69,3 +69,18 @@ test('the age bound is optional on every replay request and never changes the su
     assert.deepEqual(methods,['events/poll','events/stream','events/subscribe','events/unsubscribe']);
   }
 });
+
+test('remote event names survive nested namespaces and non-ASCII header encoding',async()=>{
+  const name='jobs/\u5b8c\u6210';
+  const client=eventsClient('http://localhost:1',{fetch:async(_,init)=>{
+    const {method,id,params}=JSON.parse(init.body);
+    if(method==='server/discover')return rpc(id,{capabilities:{extensions:{[extension]:{}}}});
+    if(method==='events/list')return rpc(id,{events:[{name:'bad\u0001name',inputSchema:{},delivery:['poll']},
+      {name,inputSchema:{type:'object'},delivery:['poll']}]});
+    assert.equal(params.name,name);assert.equal(init.headers['Mcp-Name'],'=?base64?'+Buffer.from(name).toString('base64')+'?=');
+    return rpc(id,{events:[],hasMore:false,nextPollMs:1000,truncated:false});
+  }});
+  const excluded=[],catalog=await client.discover(undefined,code=>excluded.push(code));
+  assert.deepEqual([...catalog.keys()],[name]);assert.deepEqual(excluded,['INVALID_EVENT_DESCRIPTOR']);
+  await client.poll(catalog.get(name),{},null);
+});

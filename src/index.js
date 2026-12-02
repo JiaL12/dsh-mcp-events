@@ -10,7 +10,7 @@ import {mountControls} from './controls.js';
 import {nativeTargets} from './targets.js';
 import {isAbsolute,join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {eventEndpoint, eventsClient, McpError} from './mcp.js';
+import {eventEndpoint, eventsClient, McpError, validEventName} from './mcp.js';
 import {openStore} from './state.js';
 import {inspectSchema,projectionPolicy} from './projection.js';
 import {issuePolicy} from './issue.js';
@@ -47,7 +47,7 @@ function validatedRoutes(config, connections) {
   const ids = new Set();
   return config.subscriptions.map(route => {
     if (!record(route) || !validId(route.id) || ids.has(route.id)) throw new Error('Each subscription needs a unique id');
-    if (!validId(route.sessionId) || !validId(route.event) || typeof route.wake !== 'boolean') throw new Error('Specify the exact Session, event and wake policy');
+    if (!validId(route.sessionId) || !validEventName(route.event) || typeof route.wake !== 'boolean') throw new Error('Specify the exact Session, event and wake policy');
     if (!['read-only', 'workspace-write'].includes(route.sandboxMode)) throw new Error('Explicitly authorize read-only or workspace-write');
     if (route.wake && (typeof route.instruction !== 'string' || !route.instruction.trim() || route.instruction.length > 2000)) throw new Error('Automatic wakes require a short operator-authored instruction');
     const source = route.connection ? connections.get(route.connection) : route;
