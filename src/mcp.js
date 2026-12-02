@@ -144,20 +144,12 @@ export async function resolveCredential(provider,active){
   return token;
 }
 
-export function eventsClient(endpoint, options = {}) {
+function httpExchange(endpoint, options) {
   const url = eventEndpoint(endpoint);
   const fetchImpl = options.fetch ?? globalThis.fetch;
-  const requestTimeout = options.timeoutMs ?? 10_000;
   let serial = 0;
-  async function request(method, params, signal, extra = {}, stream) {
+  return async function exchange(method, params, active, extra, stream) {
     const id = ++serial;
-    const metadata = {
-      'io.modelcontextprotocol/protocolVersion': protocol,
-      'io.modelcontextprotocol/clientInfo': {name: 'dsh-mcp-events', version: manifest.version},
-      'io.modelcontextprotocol/clientCapabilities': {extensions: {[extension]: {}}},
-    };
-    const deadline = AbortSignal.timeout(requestTimeout);
-    const active = stream ? signal : signal ? AbortSignal.any([signal, deadline]) : deadline;
     const headers = {'content-type': 'application/json', accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': protocol, 'Mcp-Method': method, ...extra};
     if (params.name !== undefined) headers['Mcp-Name'] = headerValue(params.name);
     if (options.token) {
@@ -167,7 +159,7 @@ export function eventsClient(endpoint, options = {}) {
     }
     const response = await fetchImpl(url, {
       method: 'POST', redirect: 'error', signal: active, headers,
-      body: JSON.stringify({jsonrpc: '2.0', id, method, params: {...params, _meta: metadata}}),
+      body: JSON.stringify({jsonrpc: '2.0', id, method, params}),
     });
     if ([401,403,429,502,503,504].includes(response.status)) {
       await response.body?.cancel();
@@ -180,8 +172,30 @@ export function eventsClient(endpoint, options = {}) {
       ? await readStream(response,id,stream,McpError)
       : parseReply(await boundedText(response),contentType,id);
     if (!record(answer) || answer.jsonrpc !== '2.0' || answer.id !== id) throw new McpError('UNMATCHED_JSON_RPC_RESPONSE');
-    if (record(answer.error) && Number.isInteger(answer.error.code)) throw new McpError(catalogChange(answer.error) ? 'EVENT_CATALOG_CHANGED' : answer.error.code);
-    if (!response.ok || !record(answer.result)) throw new McpError(`HTTP_${response.status}`);
+    if (!response.ok && !Number.isInteger(answer.error?.code)) throw new McpError(`HTTP_${response.status}`);
+    return answer;
+  };
+}
+
+export function eventsClient(endpoint, options = {}) {
+  return protocolClient(httpExchange(endpoint, options),options);
+}
+
+// The carrier owns request IDs, correlation, cancellation and framing.
+export function protocolClient(exchange, options = {}) {
+  const requestTimeout = options.timeoutMs ?? 10_000;
+  async function request(method, params, signal, extra = {}, stream) {
+    const deadline = stream ? signal : AbortSignal.timeout(requestTimeout);
+    const active = signal && !stream ? AbortSignal.any([signal,deadline]) : deadline;
+    const metadata = {
+      'io.modelcontextprotocol/protocolVersion': protocol,
+      'io.modelcontextprotocol/clientInfo': {name:'dsh-mcp-events',version:manifest.version},
+      'io.modelcontextprotocol/clientCapabilities': {extensions:{[extension]:{}}},
+    };
+    const answer = await exchange(method,{...params,_meta:metadata},active,extra,stream);
+    if (record(answer.error) && Number.isInteger(answer.error.code))
+      throw new McpError(catalogChange(answer.error) ? 'EVENT_CATALOG_CHANGED' : answer.error.code);
+    if (!record(answer.result)) throw new McpError('INVALID_JSON_RPC_RESPONSE');
     return answer.result;
   }
 
@@ -206,7 +220,7 @@ export function eventsClient(endpoint, options = {}) {
         if(catalog.size>=256) throw new McpError('CATALOG_SIZE_LIMIT');
         if (catalog.has(event.name)) throw new McpError('DUPLICATE_EVENT_DESCRIPTOR');
         try {
-          catalog.set(event.name, {name: event.name, delivery: event.delivery,inputSchema:event.inputSchema,payloadSchema:event.payloadSchema, routing: routingParameters(event.inputSchema)});
+          catalog.set(event.name, {name: event.name, delivery: options.deliveryModes ? event.delivery.filter(mode=>options.deliveryModes.includes(mode)) : event.delivery,inputSchema:event.inputSchema,payloadSchema:event.payloadSchema, routing: routingParameters(event.inputSchema)});
         } catch (error) {
           rejected(error instanceof McpError ? error.code : 'INVALID_EVENT_SCHEMA');
         }

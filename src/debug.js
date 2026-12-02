@@ -32,6 +32,8 @@ const waits=new Set(['activation-retry-limit','session-unavailable','policy-deni
 const modes=new Set(['poll','push','webhook']);
 export function probeError(error) {
   if (error instanceof McpError) return error;
+  if (error?.code==='STDIO_CREDENTIAL_UNAVAILABLE') return new McpError(error.code);
+  if (/^STDIO_[A-Z_]+$/.test(error?.code)) return new McpError('STDIO_CONNECTION_FAILED');
   const code=error?.cause?.code;
   if (code==='ECONNREFUSED') return new McpError('CONNECTION_REFUSED');
   if (['ENOTFOUND','EAI_AGAIN'].includes(code)) return new McpError('DNS_FAILURE');
@@ -41,8 +43,8 @@ export function probeError(error) {
 
 function errorCategory(code) {
   if (code==null) return null;
-  if (['HTTP_401','HTTP_403','MISSING_OR_INVALID_BEARER',-32024].includes(code)) return 'authorization';
-  if (['CONNECTION_REFUSED','DNS_FAILURE','TLS_FAILURE','NETWORK_FAILURE'].includes(code)) return code;
+  if (['HTTP_401','HTTP_403','STDIO_CREDENTIAL_UNAVAILABLE','MISSING_OR_INVALID_BEARER',-32024].includes(code)) return 'authorization';
+  if (['CONNECTION_REFUSED','DNS_FAILURE','TLS_FAILURE','NETWORK_FAILURE','STDIO_CONNECTION_FAILED'].includes(code)) return code;
   if (code==='QUEUE_CAPACITY') return 'capacity';
   if (code==='STORAGE_FULL') return 'storage-full';
   if (code==='TIMEOUT'||code==='HEARTBEAT_TIMEOUT') return 'timeout';

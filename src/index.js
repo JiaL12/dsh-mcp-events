@@ -1,3 +1,4 @@
+import {connectionPool,connectionSpec} from './connections.js';
 import {maintainHistory} from './retention.js';
 import {schedulePolicy} from './schedule.js';
 import {acquire} from './transport.js';
@@ -10,7 +11,7 @@ import {mountControls} from './controls.js';
 import {nativeTargets} from './targets.js';
 import {isAbsolute,join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {eventEndpoint, eventsClient, McpError, validEventName} from './mcp.js';
+import {eventEndpoint, McpError, validEventName} from './mcp.js';
 import {checkStateLocation,openStore} from './state.js';
 import {probeError,simulateRoute,supportReport} from './debug.js';
 import {nativeConnections} from './native-connections.js';
@@ -25,6 +26,7 @@ const safeId = /^[a-zA-Z0-9._-]{1,128}$/;
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const validId = value => typeof value === 'string' && safeId.test(value);
 function errorCode(error) {
+  if (/^STDIO_[A-Z_]{1,48}$/.test(error?.code)) return error.code;
   if (error instanceof McpError) return error.code;
   if (error?.code==='ERR_SQLITE_ERROR' && (error.errcode & 255)===13) return 'STORAGE_FULL';
   if (error?.name==='TimeoutError') return 'TIMEOUT';
@@ -59,6 +61,8 @@ function validatedRoutes(config, connections) {
     if (!['read-only', 'workspace-write'].includes(route.sandboxMode)) throw new Error('Explicitly authorize read-only or workspace-write');
     if (route.wake && (typeof route.instruction !== 'string' || !route.instruction.trim() || route.instruction.length > 2000)) throw new Error('Automatic wakes require a short operator-authored instruction');
     const source = route.connection ? connections.get(route.connection) : route;
+    if (route.stdio!==undefined) throw Error('Select an explicitly authorized stdio connection');
+    if (source?.stdio && (route.webhook || route.transport==='webhook')) throw Error('stdio supports Poll and Push');
     if (!source) throw new Error('Unknown connection');
     if (route.createSession !== undefined && typeof route.createSession !== 'boolean') throw new Error('Invalid createSession');
     const verify = verificationRule(route.verify);
@@ -75,7 +79,7 @@ function validatedRoutes(config, connections) {
     const schedule=schedulePolicy(route.schedule,fields);
     ids.add(route.id);
     return {
-      id: route.id, ...(schedule?{schedule}:{}), endpoint: eventEndpoint(source.endpoint), event: route.event,
+      id: route.id, ...(schedule?{schedule}:{}), endpoint: route.connection ? source.endpoint : eventEndpoint(source.endpoint), event: route.event,
       sessionId: route.sessionId, workspace: localDirectory(route.workspace), sandboxMode: route.sandboxMode,
       wake: route.wake, instruction: route.instruction, args: structuredClone(args), ...(projection?{projection}:{}), issue, bearerRef:source.bearerRef,
       ...(route.createSession ? {createSession:true} : {}), ...(verify ? {verify} : {}),
@@ -91,20 +95,22 @@ export function start(ctx, config, options = {}) {
   const connections = new Map();
   if (!Array.isArray(config.connections ?? []) || (config.connections?.length ?? 0) > 24) throw new Error('Invalid connections');
   function validateConnection(source) {
-    if (!validId(source?.id) || (source.bearerRef !== undefined && (typeof source.bearerRef !== 'string' || !/^[A-Z][A-Z0-9_]{0,95}$/.test(source.bearerRef)))) throw new Error('Invalid connection id or bearer reference');
-    const endpoint=eventEndpoint(source.endpoint);
+    if (!validId(source?.id)) throw Error('Invalid connection id');
+    const candidate=connectionSpec(source);
     const saved=connections.get(source.id);
-    if (saved && (saved.endpoint!==endpoint || saved.bearerRef!==source.bearerRef) &&
+    if (saved && (saved.endpoint!==candidate.endpoint || saved.bearerRef!==candidate.bearerRef) &&
       config.subscriptions.some(route=>route.connection===source.id))
       throw Error('This connection is in use; create a new connection for a different endpoint or credential');
     return true;
   }
   for (const source of config.connections ?? []) {
-    validateConnection(source);
+    if (!validId(source?.id)) throw Error('Invalid connection id');
     if (connections.has(source.id)) throw new Error('Duplicate connection ID');
-    connections.set(source.id,{...source,endpoint:eventEndpoint(source.endpoint)});
+    connections.set(source.id,connectionSpec(source));
   }
   const routes = validatedRoutes(config,connections);
+  const poolConnections=connectionPool(async ref=>(await ctx.get('credentials')?.resolve(ref))?.value,options);
+  const routeSources=new Map(config.subscriptions.map(r=>[r.id,connections.get(r.connection)]));
   const preferences=new Map(config.subscriptions.map(r=>[r.id,{transport:r.transport??'auto',webhook:r.webhook && webhookConfig(r.webhook)}]));
   const maxConcurrent = boundedInteger(config.maxConcurrent ?? 2,'maxConcurrent',1,8);
   const timeout = boundedInteger(config.taskTimeoutMs ?? 300000,'taskTimeoutMs',1000,86400000);
@@ -325,7 +331,6 @@ export function start(ctx, config, options = {}) {
     const {route} = state;
     const signal = state.abort.signal;
     const secret=async ref=>(await ctx.get('credentials')?.resolve(ref))?.value ?? process.env[ref];
-    const client=eventsClient(route.endpoint,{...options,maxAgeMs:route.maxAgeMs,token:route.bearerRef?()=>secret(route.bearerRef):undefined});
     async function tasks() {
       while(!signal.aborted){
         state.waiting=undefined;
@@ -336,7 +341,9 @@ export function start(ctx, config, options = {}) {
       }
     }
     if(paused)return tasks();
-    await Promise.all([tasks(),acquire(state,{client,secret,preference:preferences.get(route.id),store,note,errorCode})]);
+    const lease=await poolConnections.lease({...routeSources.get(route.id),...route});
+    try {await Promise.all([tasks(),acquire(state,{client:lease.client,secret,preference:preferences.get(route.id),store,note,errorCode})]);}
+    finally {await lease.release();}
   }
 
   function spawnWorker(state,paused=false) {
@@ -414,8 +421,7 @@ export function start(ctx, config, options = {}) {
 
   function catalogClient(source) {
     if (!source || disposeTask) throw Error('Unknown or inactive connection');
-    const token=source.bearerRef ? async ()=>(await ctx.get('credentials')?.resolve(source.bearerRef))?.value ?? process.env[source.bearerRef] : undefined;
-    return eventsClient(source.endpoint,{...options,token});
+    return poolConnections.lease(source);
   }
   function publicCatalog(catalog) {
     return [...catalog.values()].filter(item=>item.delivery.some(m=>['poll','push','webhook'].includes(m))).map(({name,delivery,inputSchema,payloadSchema})=>{
@@ -427,20 +433,23 @@ export function start(ctx, config, options = {}) {
   }
   async function describeSource(source) {
     const signal=AbortSignal.any([discoveryAbort.signal,AbortSignal.timeout(15000)]);
-    return publicCatalog(await catalogClient(source).discover(signal));
+    const lease=await catalogClient(source);
+    try {return publicCatalog(await lease.client.discover(signal));}
+    finally {await lease.release();}
   }
   let catalogWatches=0;
   async function* watchCatalog(id,signal) {
     if (catalogWatches>=4) throw Error('Too many open catalog views');
-    const client=catalogClient(connections.get(id));
+    let lease;
     const active=signal?AbortSignal.any([signal,discoveryAbort.signal]):discoveryAbort.signal;
     catalogWatches++;
     try {
-      for await (const catalog of client.watchCatalog(active)) yield publicCatalog(catalog);
-    } finally {catalogWatches--;}
+      lease=await catalogClient(connections.get(id));
+      for await (const catalog of lease.client.watchCatalog(active)) yield publicCatalog(catalog);
+    } finally {catalogWatches--;await lease?.release();}
   }
   function describe(id) {return describeSource(connections.get(id));}
-  function describeRoute(id) {return describeSource(active.get(id)?.route);}
+  function describeRoute(id) {return describeSource(routeSources.get(id)??active.get(id)?.route);}
   async function discover(id){return (await describe(id)).map(item=>item.name);
   }
   const probes=new Map();
@@ -511,9 +520,10 @@ export function start(ctx, config, options = {}) {
       discoveryAbort.abort();
       for (const state of active.values()) state.abort?.abort();
       await Promise.all([...active.values()].map(state => state.task));
-      await poolTask;
-      await Promise.all(activating.values());
-      try { final={...status(),disposed:true}; }
+      try {
+        await Promise.all([poolConnections.close(),poolTask,...activating.values()]);
+        final={...status(),disposed:true};
+      }
       finally { store?.close(); }
     })();
   }});
