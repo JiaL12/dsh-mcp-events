@@ -42,6 +42,14 @@ test('target picker reads visible native headers and workspace registry without 
   for (const ctx of [cold,loaded]) assert.deepEqual(await nativeTargets(ctx,signal),{sessions:[{id:'ok',workspace:'/one'}],workspaces:['/workspace','/one']});
 });
 
+test('target choices distinguish loaded host permissions from an unknown cold Session policy',async ()=>{
+  const records=['ready','cold'].map(id=>({header:{id,cwd:'/work',title:id+' title'}}));
+  const ctx={get:()=>undefined,sessions:{list:()=>records},agents:{get:id=>id==='ready'?{session:records[0]}:undefined},
+    sandboxPolicy:{resolve:({session})=>{assert.equal(session,records[0]);return {mode:'workspace-write'};}}};
+  const {sessions}=await nativeTargets(ctx,new AbortController().signal);
+  assert.deepEqual(sessions,[{id:'ready',title:'ready title',workspace:'/work',hostMode:'workspace-write'},{id:'cold',title:'cold title',workspace:'/work'}]);
+});
+
 test('connection test performs real authenticated MCP discovery only on a configured endpoint',async t=>{
   const calls=[];
   let allow=true;

@@ -1,10 +1,23 @@
-function Connections({connections,routes,api,t,save,busy,ready,revision,startSubscription}) {
+function ruleTitle(route,t){
+  if(!route||!route.id.startsWith((route.event||'')+'-')||!/-[a-f0-9]{12}$/.test(route.id))return route?.id;
+  const name=Object.hasOwn(presetInfo,route.event)?t('preset-'+route.event):route.event;
+  const subject=Object.values(route.arguments??{}).find(value=>typeof value==='string'&&value.trim());
+  return subject?name+' · '+subject.slice(0,64):name;
+}
+function Connections({connections,routes,api,t,save,busy,ready,revision,startSubscription,creating,locate,showRoute}) {
   const [draft,setDraft]=useState(null),[editing,setEditing]=useState(false),[confirm,setConfirm]=useState('');
   const [argsText,setArgs]=useState('[]'),[envText,setEnv]=useState('{}'),[approved,approve]=useState(false);
   function launchField(field,value){approve(false);setDraft(old=>({...old,stdio:{...old.stdio,[field]:value}}));}
   const [base,setBase]=useState(null),[message,tell]=useState(''),[testing,setTesting]=useState(false);
   const [reports,setReports]=useState({});
   const [expanded,expand]=useState(connections.length===0);
+  const entries=React.useRef(new Map());
+  useEffect(()=>{
+    if(!locate)return;
+    expand(true);
+    const frame=requestAnimationFrame(()=>entries.current.get(locate.id)?.focus());
+    return ()=>cancelAnimationFrame(frame);
+  },[locate]);
   const initialized=React.useRef(false);
   useEffect(()=>{
     if(!ready||initialized.current)return;
@@ -55,8 +68,9 @@ function Connections({connections,routes,api,t,save,busy,ready,revision,startSub
     }catch(e){tell(e.message);}
   }
   return h('details',{className:'editor',open:expanded,onToggle:e=>expand(e.currentTarget.open)},h('summary',null,t('connections'),' · ',connections.length),
-    ...connections.map(c=>h('div',{className:'route',key:c.id},h('div',null,h('strong',null,c.id),h('div',{className:'routeMeta'},c.stdio?'stdio':c.endpoint),testResult(c),dependencies(c.id).length?h('small',null,t('deleteDependents')+' '+dependencies(c.id).join(', ')):null),
+    ...connections.map(c=>h('div',{className:'route',key:c.id,tabIndex:-1,ref:el=>{if(el)entries.current.set(c.id,el);else entries.current.delete(c.id);}},h('div',null,h('strong',null,c.id),h('div',{className:'routeMeta'},c.stdio?'stdio':c.endpoint),testResult(c),dependencies(c.id).length?h('div',{className:'routeMeta'},t('deleteDependents'),...dependencies(c.id).map(id=>h('button',{key:id,type:'button',className:'routeName',onClick:()=>showRoute(id)},id))):null),
       h('div',{className:'actions'},h('button',{disabled:testing||busy,onClick:()=>test(c)},t('testConnection')),
+        h('button',{disabled:busy||!ready||creating,onClick:()=>startSubscription(c)},t('subscribeHere')),
         h('button',{disabled:busy||!ready||dependencies(c.id).length>0,title:dependencies(c.id).length>0?t('connectionInUse'):undefined,onClick:()=>open(c)},t('edit')),
         h('button',{disabled:busy||!ready||dependencies(c.id).length>0,title:dependencies(c.id).length>0?t('connectionInUse'):undefined,onClick:async()=>{
           if(confirm!==c.id){setConfirm(c.id);setBase(revision);return;}
@@ -84,11 +98,17 @@ function Page({form,t,api,navigate}) {
   const [error,fail]=useState(''),[notice,tell]=useState(''),[epoch,refresh]=useState(0);
   const [editors,setEditors]=useState({}),[remove,setRemove]=useState(null);
   const historyRef=React.useRef(null);
+  const routeRefs=React.useRef(new Map());
+  const [locate,setLocate]=useState(null);
+  const newEditorRef=React.useRef(null);
+  useEffect(()=>{if(editors.new)newEditorRef.current?.scrollIntoView({block:'nearest'});},[editors.new]);
   const state=form?.state,value=state?.value??{},connections=value.connections??[],routes=value.subscriptions??[];
   const ready=state?.status==='ready'&&state.writable!==false;
   const draftKey=source=>source?'row:'+source.id:'new';
-  function openEditor(source,copy=false,available=connections){
-    setEditors(old=>({...old,[draftKey(source)]:{source,copy,connections:available}}));
+  function openEditor(source,copy=false,preferred){
+    // First-connection save may finish before the host publishes the new form value.
+    const available=preferred&&!connections.some(c=>c.id===preferred.id)?[...connections,preferred]:connections;
+    setEditors(old=>({...old,[draftKey(source)]:{source,copy,connections:available,initialConnection:preferred?.id}}));
     tell('');setRemove(null);
   }
   function closeEditor(key){setEditors(old=>{const next={...old};delete next[key];return next;});}
@@ -123,7 +143,7 @@ function Page({form,t,api,navigate}) {
   }
   function renderEditor(key,row){
     const editor=editors[key];
-    return editor?h(RouteEditor,{source:editor.source,copy:editor.copy,connections:editor.connections,api,t,row,
+    return editor?h(RouteEditor,{source:editor.source,copy:editor.copy,connections:editor.connections,initialConnection:editor.initialConnection,api,t,row,showConnection:id=>setLocate({id}),
       pause:()=>act(async()=>{if(!await api.pause(row.id))throw Error(t('stale'));}),
       commit:draft=>commit(editor,draft),close:()=>closeEditor(key),busy:busy||!ready}):null;
   }
@@ -149,8 +169,8 @@ function Page({form,t,api,navigate}) {
         setRemove({...review,error:t('removalSaveFailed')});
       }
     }
-    return h('article',{className:'subscription',key:row.id,'aria-label':row.id},
-      h('div',{className:'route'},h('div',null,h('strong',null,row.id),
+    return h('article',{className:'subscription',key:row.id,'aria-label':row.id,tabIndex:-1,ref:el=>{if(el)routeRefs.current.set(row.id,el);else routeRefs.current.delete(row.id);}},
+      h('div',{className:'route'},h('div',null,h('strong',{title:row.id},ruleTitle(route,t)??row.id),
         h('div',{className:'routeMeta'},h('i',{className:'signal '+row.status,'aria-hidden':true}),label(row.status),' · ',route?.wake?row.sessionId:t('observe-only'))),
         h('div',{className:'actions'},
           row.status==='blocked'?button('pause',()=>act(()=>api.pause(row.id))):null,
@@ -175,13 +195,13 @@ function Page({form,t,api,navigate}) {
         button('duplicate',()=>openEditor(route,true),!ready||!!editors[key]))):null);
   }
   return h('div',{className:'mcp-events'},
-    h(Connections,{connections,routes,api,t,save,busy,ready:ready&&!!api,revision:state?.revision,startSubscription:c=>openEditor(null,false,[c])}),
+    h(Connections,{connections,routes,api,t,save,busy,ready:ready&&!!api,revision:state?.revision,startSubscription:c=>openEditor(null,false,c),creating:!!editors.new,locate,showRoute:id=>routeRefs.current.get(id)?.focus()}),
     h('section',null,h('div',{className:'heading'},h('h4',null,t('subscriptions')),h('div',{className:'actions'},button('refresh',()=>refresh(x=>x+1)),button('add',()=>openEditor(null),!ready||!api||!connections.length||!!editors.new))),
       error?h('p',{role:'alert'},error):null,
       !rows&&!error?h('p',{role:'status'},t('working')):rows?.length===0?h('p',{className:'muted'},t(connections.length?'noRoutes':'noSource')):null,
-      renderEditor('new'),
+      editors.new?h('div',{ref:newEditorRef},renderEditor('new')):null,
       ...(rows??[]).map(subscription)),
-    selected&&api?h('div',{ref:historyRef},h(EventHistory,{key:selected.id,id:selected.id,api,t,epoch,navigate})):null,
+    selected&&api?h('div',{ref:historyRef},h(EventHistory,{key:selected.id,id:selected.id,title:ruleTitle(routes.find(r=>r.id===selected.id),t),api,t,epoch,navigate})):null,
     api?h(DiagnosticReport,{api,t}):null,
     notice?h('p',{className:'notice',role:'status'},notice):null);
 }

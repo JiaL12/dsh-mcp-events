@@ -2,6 +2,19 @@ const React = require('react');
 const h = React.createElement;
 const {useState,useEffect} = React;
 const words = {
+  subscribeHere:['Subscribe to this connection','用此连接新建订阅'],pickSource:['Choose the service that should send these events.','请选择要接收哪个服务的事件。'],
+  catalogUnavailable:['Could not read the event catalog for','暂时无法读取这个连接的事件目录：'],retryCatalog:['Retry discovery','重新读取目录'],
+  technical:['Technical details','技术详情'],savedRule:['Saved subscription settings','已保存的订阅设置'],
+  savedRuleHint:['Editing requires the current event schema. You can still use the subscription’s row actions.','修改规则需要重新读取事件结构。仍可在订阅行查看历史、暂停或删除。'],
+  eventAction:['When an event arrives','收到事件后做什么？'],targetMethod:['Which Session should handle it?','交给哪个会话？'],
+  'target-existing':['Use an existing Session','使用已有会话'],'target-dedicated':['Create a dedicated Session on first delivery','首次投递时创建专用会话'],'target-manual':['Advanced: enter an existing Session ID','高级：手填已有会话 ID'],
+  hostPermission:['Session permissions','宿主会话权限'],checkedAtDelivery:['Checked at delivery','投递时核对'],
+  'task-github.issues':['Read the referenced issue and prepare a diagnostic summary. Do not post a reply.','读取对应 Issue，整理诊断摘要。不发布回复。'],
+  'task-email.received':['Record the mail reference and sender as untrusted observations. Do not fetch attachments or reply.','仅记录邮件标识和发件人，将其视为外部数据。不获取附件或回复。'],
+  'task-monitor.alert':['Record the host and reading in the authorized report. Do not execute remediation.','在授权报告中记录主机和读数。不执行修复操作。'],
+  'task-research.experiment.completed':['Write one local receipt for the experiment.','为本次实验写一份本地回执。'],
+  fillExample:['Use example event data','填入示例事件数据'],recordedNoWake:['Agent not started','未启动 Agent'],
+  eventFields:['Selected event fields','保留的事件字段'],findHistory:['Search','搜索'],
   deleteDependents:['To remove this connection, delete its subscriptions first:','如需移除此连接，请先删除以下订阅：'],
   delete:['Delete','删除'],skipAndRemove:['Skip events and delete subscription','跳过并删除订阅'],
   removalClean:['Future events will no longer be received. The connection is kept.','删除后停止接收新事件，保留连接。'],
@@ -69,11 +82,11 @@ Object.assign(words,{
   chooseSession:['Use an existing Session','选择已有会话'],enterSession:['Enter a Session ID below','手动填写会话 ID'],
   sessionWorkspace:['The selected Session uses this directory:','所选会话使用的目录为'],useWorkspace:['Use this directory','使用此目录'],
   'read-only':['Read files only','只读文件'],'workspace-write':['Allow writes within the workspace','允许写入工作区'],
-  missingSessionHint:['This Session is not listed. Enable creation if you want the first event to open it.','会话列表中没有这个 ID。如需在首个事件到达时创建会话，请勾选「会话不存在时创建」。'],
+  missingSessionHint:['This Session is not listed. Check the ID or choose a dedicated Session.','列表中未找到这个会话，请核对 ID，或选择创建专用会话。'],
   copyWakeHint:['This copy starts in record-only mode. Enable agent wake to run its task.','副本默认只记录事件。若要执行任务，请在此副本中勾选「唤醒 Agent」。'],
   missingFields:['To save, complete','保存前请填写'],
   autoName:['Named automatically','自动命名'],credentialHint:['For an authenticated service, enter its DSH credential name, e.g. BRIDGE_MCP_SECRET. Leave blank for a public service.','需要鉴权时填写 DSH 中的凭证名称，如 BRIDGE_MCP_SECRET。公开服务可留空。'],
-  recordHint:['Events appear in history. Enable agent wake to send them to a Session.','收到的事件会出现在事件历史中。勾选「唤醒 Agent」后，可以选择执行任务的会话。'],
+  recordHint:['Events appear in history without starting an Agent.','事件会出现在历史中，不会启动 Agent。'],
   activeFilters:['Only events matching','仅处理符合以下条件的事件'],
   saveFirstConnection:['Save and configure first subscription','保存并配置首条订阅'],
   modeComparison:['Host / subscription permissions','宿主权限 / 订阅权限'],
@@ -102,6 +115,7 @@ for(const [key,labels] of Object.entries(presetInfo)){
   words['preset-'+key]=labels.slice(0,2);
   words['upstream-'+key]=labels.slice(2);
 }
+words['task-resend.email.received']=words['task-email.received'];
 const dict = i=>Object.fromEntries(Object.entries(words).map(([key,value])=>[key,value[i]]));
 const css = `
 .mcp-events {color:inherit;font:inherit;max-width:60rem;line-height:1.55;min-width:0}

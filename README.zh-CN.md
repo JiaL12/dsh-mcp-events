@@ -2,7 +2,7 @@
 
 [第一次使用：配置连接、收到事件、授权任务，以及四种场景的完整步骤](docs/GUIDE.zh-CN.md)
 
-V1.0 发布候选版，适配 Desktop 0.2.2-rc.5。在「插件 → dsh-mcp-events → 包含的组件 → dsh-mcp-events」打开控制页。先保存连接地址和凭证名称，再发现事件，选择事件、会话、工作区及沙箱。默认仅记录事件。需要自动执行时，勾选唤醒并填写固定任务；可选择在会话缺失时创建。暂停保留游标和待办。历史分列展示投递、任务和文件验证。配置验证时，填写工作区内的文件名和报告必须包含的文字。
+V1.0 发布候选版，适配 Desktop 0.2.2-rc.5。在「插件 → dsh-mcp-events → 包含的组件 → dsh-mcp-events」打开控制页。先保存连接地址和凭证名称，再发现事件，选择事件、会话、工作区及沙箱。默认仅记录事件。需要自动执行时，选择唤醒 Agent并填写固定任务；可选择在会话缺失时创建。暂停保留游标和待办。历史分列展示投递、任务和文件验证。配置验证时，填写工作区内的文件名和报告必须包含的文字。
 
 从 0.5.0-dev.2 升至 V0.6 会更新查询索引，队列数据库继续使用 schema 4。需要回退时，请在停用插件后先备份数据库。旧版在途任务按实际发出的指令验收。观察超时后，仍在运行的宿主会话继续占用并发名额。同一工作区内写同一验证文件的任务会依次执行。
 
@@ -13,7 +13,7 @@ V1.0 发布候选版，适配 Desktop 0.2.2-rc.5。在「插件 → dsh-mcp-even
 ## 第一次配置
 
 1. 在组件设置里添加连接。可以输入 MCP 地址，也可以从宿主复制符合条件的 Streamable HTTP 配置。保存后测试连接；使用 DSH 命名凭证时只需引用凭证名。使用独立本地服务时，选择 **stdio**，填写可执行文件和工作目录的绝对路径，核对参数数组、凭证范围后勾选授权。保存后可测试连接，再为多个订阅选择同一连接。[本地进程配置与限制](docs/STDIO.md)
-2. 选择服务端声明的事件、一个原生会话及其工作区。第一条订阅建议先用仅记录模式。选择字段、填写样本，在保存前运行离线检查。模拟结果说明这份样本会如何处理，真实投递还需通过上游鉴权、队列容量和宿主权限检查。
+2. 在来源行点击「用此连接新建订阅」，选择服务端声明的事件。第一条订阅可以仅记录，无需选择会话。选择字段、填写样本，在保存前运行离线检查。模拟结果说明这份样本会如何处理，真实投递还需通过上游鉴权、队列容量和宿主权限检查。
 3. 收到事件后展开回执。有过交接尝试的事件可定位到对应的原生会话；原生日志匹配时显示回合号、消息时间和会话事件序号，可复制完整消息 ID。诊断区可先预览再下载脱敏 JSON。
 
 需要处置积压时，先暂停订阅，核对未投递事件的数量，再确认操作。[人工处置说明](docs/OPERATIONS.md) · [生态兼容性](docs/ECOSYSTEM.md)
@@ -31,7 +31,7 @@ V0.3 验收使用 GitHub 对真实测试 Issue 的重新投递。DeepSeek Flash 
 如果 Desktop 的 CLI 已加入 PATH，下载候选安装包后，先按下文初始化并退出 Desktop，然后在下载目录执行以下两条命令。
 
 ```powershell
-dsh plugin --profile desktop add .\dsh-mcp-events-1.0.0-rc.3.tgz --ignore-scripts
+dsh plugin --profile desktop add .\dsh-mcp-events-1.0.0-rc.4.tgz --ignore-scripts
 dsh plugin --profile desktop list dsh-mcp-events --depth 0
 ```
 
@@ -40,7 +40,7 @@ dsh plugin --profile desktop list dsh-mcp-events --depth 0
 ```powershell
 .\scripts\install.ps1
 # 已有压缩包时
-.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-1.0.0-rc.3.tgz
+.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-1.0.0-rc.4.tgz
 ```
 
 首次使用请先打开一次 Desktop，使其初始化 profile。欢迎界面中可以选择「添加 API Key → 稍后配置」进入主窗口。仅记录事件和 Dry Run 可以在配置模型前使用。等任务结束后完全退出再安装。默认安装到 desktop profile，初始订阅为空。要在隔离目录试装，在新的 PowerShell 中把 `DSH_HOME` 指到新目录后执行。SDK 用户可加 `-Profile sdk`。全新的独立目录优先用自动初始化的 SDK profile。
@@ -67,7 +67,7 @@ V0.4 引入 Schema 驱动的轮询订阅、字段映射、条件过滤和事件�
 在可信源码目录运行安装器，保留上一版安装包及其校验值。在 Desktop 暂停订阅，等在途任务结束后退出宿主，再备份该 profile 的 `cordis.patch.yml`、私有队列数据库及同目录的 SQLite 辅助文件。已有订阅保留原 ID、游标和唤醒记录。RC2 首次修改已有投递目标时会将队列标为 schema 5；回退 RC1 请恢复修改前的配套备份。
 
 ```powershell
-.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-1.0.0-rc.3.tgz
+.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-1.0.0-rc.4.tgz
 .\scripts\install.ps1 -Action Verify
 # 选用上一版可信安装包回退
 .\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.9.0-dev.1.tgz

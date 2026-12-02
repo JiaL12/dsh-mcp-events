@@ -13,7 +13,7 @@ V0.6 retains schema version 4 and updates query indexes. For rollback, stop the 
 ## Try a subscription safely
 
 1. Add a connection in the component settings. Enter an MCP URL or copy an eligible Streamable HTTP entry from the host. Save it, then test discovery. A named credential stays in the DSH credential store. For an independent local server, select **stdio**, enter an absolute executable and working directory, review the argument array and credential scope, then authorize the process. [Local server setup](docs/STDIO.md)
-2. Choose an advertised event, native Session and workspace. Keep wakes off for the first subscription. Configure the mapped fields, enter a sample and run the offline check before saving. A simulated eligible result describes the local policy for this sample. Actual delivery also requires upstream authorization, capacity and host permission.
+2. Choose Subscribe to this connection, select an advertised event and leave the first subscription in record-only mode. Configure the mapped fields, enter a sample and run the offline check before saving. A simulated eligible result describes the local policy for this sample. Actual delivery also requires upstream authorization, capacity and host permission.
 3. Open the receipt after an event arrives. A handed-off event can be traced to its native Session, with a copyable message ID and, when confirmed by the host log, the turn number, timestamp and event sequence. The troubleshooting panel prepares a shareable JSON summary before you download it.
 
 For a backlog, pause the subscription and review the count of pending events before confirming a disposition. [Operator recovery](docs/OPERATIONS.md) · [Ecosystem compatibility](docs/ECOSYSTEM.md)
@@ -31,7 +31,7 @@ V0.3 was tested by requesting a real GitHub redelivery of the opened event for a
 If the Desktop CLI is already on your PATH and you have downloaded the candidate tarball, first initialize and quit Desktop as described below. Run the two commands from the download directory.
 
 ```powershell
-dsh plugin --profile desktop add .\dsh-mcp-events-1.0.0-rc.3.tgz --ignore-scripts
+dsh plugin --profile desktop add .\dsh-mcp-events-1.0.0-rc.4.tgz --ignore-scripts
 dsh plugin --profile desktop list dsh-mcp-events --depth 0
 ```
 
@@ -40,7 +40,7 @@ From the source directory, run the following in PowerShell. The script builds a 
 ```powershell
 .\scripts\install.ps1
 # With a prebuilt archive (no npm pack step)
-.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-1.0.0-rc.3.tgz
+.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-1.0.0-rc.4.tgz
 ```
 
 Open Desktop once to initialize its profile. In the welcome window you can open the API-key setup and choose to configure it later. Recording events and running a Dry Run work before a model is configured. After its tasks finish, fully quit Desktop before installing. Installation defaults to the Desktop profile and enables zero subscriptions. To trial an isolated profile, open a fresh shell, set `DSH_HOME` to a new directory and add `-Profile sdk`. The SDK profile initializes automatically. A new Desktop home needs the Desktop initialization step.
@@ -67,7 +67,7 @@ V0.4 introduced schema-based Poll arguments, filtered field mapping and event pr
 Run the installer from a trusted checkout. Keep the previous tarball and its checksum. In Desktop, pause subscriptions and let in-flight tasks finish. Quit the host, save the profile's `cordis.patch.yml` and copy the private queue database and any SQLite sidecar files together before changing versions. Old routes load with their existing IDs, cursors and wake reservations. RC2 marks the queue as schema 5 when an existing destination is first changed. RC1 can read the pre-change schema 4 backup.
 
 ```powershell
-.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-1.0.0-rc.3.tgz
+.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-1.0.0-rc.4.tgz
 .\scripts\install.ps1 -Action Verify
 # Select the previous trusted tarball to roll back the package
 .\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.9.0-dev.1.tgz

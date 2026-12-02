@@ -8,6 +8,23 @@ const read=path=>readFileSync(new URL(path,import.meta.url),'utf8');
 const scenarios=JSON.parse(read('../demo/scenarios.json'));
 const editor=runInNewContext(read('../client/editor.js')+'\n;({routeDraft,presetRoute})',{structuredClone,scenarioPresets:scenarios});
 
+test('receipt headings summarize only stored fields, retain zero and fall back after retention',()=>{
+  const summary=runInNewContext(read('../client/history.js')+'\n;receiptSummary');
+  const row={key:'0123456789abcdef'};
+  assert.equal(summary({count:0,active:false},row),'count = 0 · active = false');
+  assert.equal(summary(null,row),'0123456789ab');
+  assert.equal(summary({label:'a\nb'},row),'label = a b');
+});
+
+test('offline examples must match the advertised payload, including for custom servers',()=>{
+  const code=read('../src/projection.js').replaceAll('export function ','function ');
+  const sample=runInNewContext(code+'\n'+read('../client/editor.js')+'\n;sampleFor');
+  const payloadSchema={type:'object',properties:{special:{type:'string'}},required:['special'],additionalProperties:false};
+  assert.equal(sample({name:'monitor.alert',payloadSchema},{}),undefined);
+  payloadSchema.examples=[{special:'sample'}];
+  assert.equal(sample({name:'custom',payloadSchema},{}).special,'sample');
+});
+
 test('editing a subscription preserves the complete local authorization and nested policy independently',()=>{
   const original={id:'alerts',endpoint:'http://127.0.0.1:8641/mcp',sessionId:'ops',workspace:'/opt/test',
     maxWakes:1,minimumWakeIntervalMs:60000,wake:true,createSession:true,issue:{repository:'example/issues',labels:['bug']},

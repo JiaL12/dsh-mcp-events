@@ -1,6 +1,6 @@
 {
   "name": "dsh-mcp-events",
-  "version": "1.0.0-rc.3",
+  "version": "1.0.0-rc.4",
   "description": "Opt-in MCP Events delivery for DeepSeek Harness Sessions",
   "type": "module",
   "exports": {
