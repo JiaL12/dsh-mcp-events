@@ -57,7 +57,28 @@ Object.assign(words,{
   maxWakes:['Wake budget (1–100, blank for unlimited)','唤醒次数上限（1–100，留空为不限）'],budgetHelp:['To admit queued work, pause this subscription, increase its finite wake budget, save and resume.','若需继续处理积压事件，请暂停订阅，调高有限唤醒次数上限，保存后恢复。'],usedBy:['Used by subscriptions','使用此连接的订阅'],clearFilters:['Clear filters','清除筛选'],reloadHistory:['Reload history','重新读取历史'],
   unknownHelp:['Check the destination Session for this delivery ID and verify any external action before starting another task.','请在目标会话中核对本次投递 ID 和已有工具操作，确认外部结果后再决定是否发起新任务。'],
   edit:['Edit','编辑'],duplicate:['Duplicate','复制'],drop:['Remove','移除'],duplicateId:['This ID is already in use.','此 ID 已被使用。'],
-  editHint:['Pause and drain the subscription before changing task rules. Duplicate it for a different source or destination.','修改任务规则前请先暂停并完成队列中的任务。更换来源或目标时请复制订阅。'],
+  editHint:['Edit the destination here. Changing the event source requires a new subscription.','可以直接修改投递目标。若要改订阅的事件来源，请新建订阅。'],
+  moreActions:['More actions','更多操作'],staleDraft:['This subscription or connection changed. Reopen the editor to see its current settings.','此订阅或连接已有改动，请关闭编辑框并重新打开以查看最新配置。'],
+  chooseSession:['Use an existing Session','选择已有会话'],enterSession:['Enter a Session ID below','手动填写会话 ID'],
+  sessionWorkspace:['The selected Session uses this directory:','所选会话使用的目录为'],useWorkspace:['Use this directory','使用此目录'],
+  'read-only':['Read files only','只读文件'],'workspace-write':['Allow writes within the workspace','允许写入工作区'],
+  missingSessionHint:['This Session is not listed. Enable creation if you want the first event to open it.','会话列表中没有这个 ID。如需在首个事件到达时创建会话，请勾选「会话不存在时创建」。'],
+  copyWakeHint:['This copy starts in record-only mode. Enable agent wake to run its task.','副本默认只记录事件。若要执行任务，请在此副本中勾选「唤醒 Agent」。'],
+  missingFields:['To save, complete','保存前请填写'],
+  autoName:['Named automatically','自动命名'],credentialHint:['For an authenticated service, enter its DSH credential name, e.g. BRIDGE_MCP_SECRET. Leave blank for a public service.','需要鉴权时填写 DSH 中的凭证名称，如 BRIDGE_MCP_SECRET。公开服务可留空。'],
+  recordHint:['Events appear in history. Enable agent wake to send them to a Session.','收到的事件会出现在事件历史中。勾选「唤醒 Agent」后，可以选择执行任务的会话。'],
+  activeFilters:['Only events matching','仅处理符合以下条件的事件'],
+  saveFirstConnection:['Save and configure first subscription','保存并配置首条订阅'],
+  modeComparison:['Host / subscription permissions','宿主权限 / 订阅权限'],
+  MISSING_OR_INVALID_BEARER:['DSH could not supply this bearer. Check its saved credential name and value, then test again.','DSH 无法提供此 Bearer。请核对宿主中保存的凭证名称与值，再点「测试连接」。'],
+  pauseToEdit:['Pause to apply changes. After saving, resume when ready.','保存修改前需暂停本条订阅。保存后可点击「恢复」继续处理事件。'],pauseHere:['Pause this subscription','暂停本条订阅'],
+  readOnlyReport:['This sandbox only allows reading files. A task that writes a report needs workspace write access in both the subscription and the host Session.','当前沙箱只允许读取文件。如果任务要生成报告，请在订阅和宿主会话中都选择允许写入工作区的权限。'],
+  movePending:['Send the waiting events to this destination when I resume','恢复后，将尚未交接的待投递事件发往此目标'],
+  'target-in-flight':['Wait for the existing handoff to finish before changing its destination.','已有任务正在交接或仍占用会话，请等它结束后再修改目标。'],
+  'session-directory-mismatch':['The Session directory differs from the subscription. Edit its destination.','会话目录与订阅目录不同，请在本条订阅中编辑投递目标。'],
+  'sandbox-directory-mismatch':['The host sandbox uses a different workspace. Check the Session workspace in DSH.','宿主沙箱使用了另一个工作区，请检查 DSH 会话的工作区。'],
+  'sandbox-mode-mismatch':['The Session permissions differ from the subscription sandbox. Check both before changing the destination.','会话的实际权限与订阅选择的沙箱模式不同。请核对会话权限，再编辑本条订阅。'],
+  'extra-writable-roots':['The Session can write outside the authorized directory. Choose a Session restricted to this workspace.','会话还可写入其他目录。请选择只能写入此工作区的会话。'],
   connectionInUse:['Subscriptions use this connection. Create another connection to change the source.','有订阅正在使用此连接。更换来源时请新建连接。'],
   addConnection:['Add connection','添加连接'],testConnection:['Test connection','测试连接'],oneEvent:['event','个事件类型'],eventTypes:['events','个事件类型'],
   destination:['Destination','投递目标'],persistedFields:['Stored projection','已存储的投影'],expectedObject:['Enter a JSON object.','请输入 JSON 对象。'],
@@ -98,6 +119,7 @@ const css = `
 .mcp-events .formBody{border:0;min-width:0;padding:0;margin:0}.mcp-events textarea{resize:vertical;max-width:100%;box-sizing:border-box}
 .mcp-events dl{display:grid;grid-template-columns:max-content minmax(8rem,1fr);gap:.2rem .6rem;margin:.5rem 0}.mcp-events dt{color:var(--dsw-alias-label-secondary,GrayText)}.mcp-events dd{margin:0;overflow-wrap:anywhere}
 .mcp-events .diagnostic{border-inline-start:2px solid var(--dsw-alias-border-l2,GrayText);padding-inline-start:.65rem}.mcp-events .diagnostic p{margin:0}.mcp-events fieldset:disabled{opacity:.7}
+.mcp-events .subscription{padding:8px 0 12px;border-bottom:1px solid var(--dsw-alias-border-l2,GrayText)}.mcp-events .subscription>details>summary{font-size:.88em;font-weight:400}.mcp-events .subscription>.formBody{border-inline-start:2px solid var(--dsw-alias-border-l2,GrayText);padding-inline-start:12px}
 `;
 
 return {name:'dsh-mcp-events-settings',inject:['slots','locale','remote'],async apply(ctx){

@@ -28,6 +28,7 @@ export function simulateRoute(route, preference, descriptor, request) {
 // catalog descriptors and receipts are private until deliberately included here.
 const phases=new Set(['cancelled','resuming','cancelling','discovering','polling','connected','blocked','backoff']);
 const waits=new Set(['activation-retry-limit','session-unavailable','policy-denied','unknown-verification-contract',
+  'session-directory-mismatch','sandbox-directory-mismatch','sandbox-mode-mismatch','extra-writable-roots',
   'session-busy','report-in-use','task-in-progress','cooldown','wake-limit','schedule-changed','activation-pending']);
 const modes=new Set(['poll','push','webhook']);
 export function probeError(error) {

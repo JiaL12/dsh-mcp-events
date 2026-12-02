@@ -6,15 +6,13 @@ function openReceiptSession(ctx,id){
   }
 
 function HostConnectionPicker({api,t,choose}) {
-  const [listing,setListing]=useState(null),[error,fail]=useState(''),[busy,setBusy]=useState(false);
-  async function load() {
-    setBusy(true);fail('');
-    try {setListing(await api.hostConnections());} catch(e){fail(e.message);}
-    finally{setBusy(false);}
-  }
-  if(!listing)return h('div',{className:'actions'},h('button',{type:'button',disabled:busy,onClick:load},t(busy?'working':'importNative')),
-    error?h('span',{role:'alert'},error):null);
-  if(!listing.available||!listing.servers.length)return h('small',null,t('noHostConnections'));
+  const [listing,setListing]=useState(null),[error,fail]=useState('');
+  useEffect(()=>{let active=true;
+    api.hostConnections().then(value=>{if(active)setListing(value);},e=>{if(active)fail(e.message);});
+    return ()=>{active=false;};
+  },[api]);
+  if(error)return h('small',{role:'alert'},t('noHostConnections'),' ',error);
+  if(!listing?.servers.length)return null;
   return h('label',null,t('importNative'),h('select',{value:'',onChange:e=>{
     const server=listing.servers.find(s=>s.name===e.target.value);
     if(server?.endpoint&&!server.reason)choose(server);
@@ -95,7 +93,7 @@ function DryRun({api,t,assemble,descriptor,sample,format,stamp}) {
   return h('div',null,h('small',null,t('dryHelp')),
     h('div',{className:'actions'},h('button',{type:'button',disabled:busy,onClick:run},t(busy?'working':sample.trim()?'dryRun':'checkConfig'))),
     visible?.error?h('p',{role:'alert'},visible.error):visible?.result?h('div',{role:'status'},
-      h('strong',null,t('decision-'+visible.result.decision)),h('div',null,visible.result.sessionId,' · ',visible.result.sandboxMode,' · ',visible.result.transport),
+      h('strong',null,t('decision-'+visible.result.decision)),h('div',null,[visible.result.sessionId,visible.result.sandboxMode,visible.result.transport].filter(Boolean).join(' · ')),
       visible.result.reason?h('p',null,visible.result.reason):null,visible.result.projected?h('pre',null,JSON.stringify(visible.result.projected,null,2)):null):null);
 }
 

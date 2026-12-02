@@ -65,7 +65,7 @@ test('a cursor gap remains visible after restart and a changed target requires n
   try {
     assert.equal(state.subscription('rule').cursor_gaps,1);
     assert.equal(state.subscription('rule').cursor,'fresh');
-    assert.throws(()=>state.register({id:'rule',sessionId:'different'}),/new id/);
+    assert.throws(()=>state.register({id:'rule',sessionId:'different'}),/pause/);
     assert.equal(JSON.parse(state.subscription('rule').config).sessionId,'approved');
   } finally {state.close();}
 });

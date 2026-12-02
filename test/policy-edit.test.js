@@ -24,7 +24,7 @@ test('policy edits require a paused drained route, retain receipts and cannot re
   db.settle(original.id,db.held(original.id)[0],'delivered','completed',{verification:'not-configured',reason:null},true);
   assert.throws(()=>db.registerAll([revised,{...original,args:{repo:'two'}}]),/new id/);
   assert.equal(JSON.parse(db.subscription(original.id).config).instruction,'first','failed multi-route activation rolls back');
-  for (const change of [{sessionId:'s2'},{workspace:second},{args:{}},{event:'another'},{sandboxMode:'workspace-write'},{endpoint:'https://example.invalid'},{bearerRef:'DIFFERENT'}])
+  for (const change of [{args:{}},{event:'another'},{endpoint:'https://example.invalid'},{bearerRef:'DIFFERENT'}])
     assert.throws(()=>db.check({...revised,...change}),/new id/);
   db.check(revised);db.register(revised);
   const row=db.subscription(original.id);
@@ -67,6 +67,29 @@ test('settings reload preserves pause and validates referenced connection edits 
   assert(ctl.validateRoute(edit));await ctl.dispose();
   ctl=start(ctx,{...cfg,subscriptions:[edit]},options);
   assert.equal(ctl.overview()[0].status,'cancelled');
-  assert.throws(()=>ctl.validateRoute({...edit,sessionId:'another'}),/new id/);
+  assert(ctl.validateRoute({...edit,sessionId:'another'}));
   assert(ctl.validateRoute({...edit,id:'copy',sessionId:'another'}));
+});
+
+test('retargeting preserves queued deliveries and pins each historical handoff to its original destination across restarts',t=>{
+  const folder=mkdtempSync(join(tmpdir(),'mcp-retarget-')),file=join(folder,'db');
+  let db=openStore(file);t.after(()=>db.close());
+  const first={id:'build',sessionId:'one',workspace:folder,sandboxMode:'read-only'};
+  const second={...first,sessionId:'two',sandboxMode:'workspace-write'};
+  db.register(first);
+  db.accept('build',null,'checkpoint',[{key:'old'},{key:'waiting'}]);
+  db.begin('build','old');
+  db.setEnabled('build',false);
+  assert.throws(()=>db.register(second),/target-in-flight/);
+  db.settle('build',db.held('build')[0],'delivered','completed',{verification:'not-configured',reason:null},true);
+  assert.throws(()=>db.register({...second,wake:true}),/queued/);
+  db.register(second);
+  assert.equal(db.subscription('build').cursor,'checkpoint');
+  assert.equal(db.next('build').key,'waiting');
+  db.setEnabled('build',true);db.begin('build','waiting');
+  db.setEnabled('build',false);
+  db.settle('build',db.held('build')[0],'delivered','completed',{verification:'not-configured',reason:null},true);
+  db.register({...first,sessionId:'three'});
+  db.close();db=openStore(file);
+  assert.deepEqual(db.history('build').map(r=>db.receiptTarget('build',r.seq).sessionId),['one','two']);
 });

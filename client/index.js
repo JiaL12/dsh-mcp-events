@@ -135,15 +135,13 @@ function openReceiptSession(ctx,id){
   }
 
 function HostConnectionPicker({api,t,choose}) {
-  const [listing,setListing]=useState(null),[error,fail]=useState(''),[busy,setBusy]=useState(false);
-  async function load() {
-    setBusy(true);fail('');
-    try {setListing(await api.hostConnections());} catch(e){fail(e.message);}
-    finally{setBusy(false);}
-  }
-  if(!listing)return h('div',{className:'actions'},h('button',{type:'button',disabled:busy,onClick:load},t(busy?'working':'importNative')),
-    error?h('span',{role:'alert'},error):null);
-  if(!listing.available||!listing.servers.length)return h('small',null,t('noHostConnections'));
+  const [listing,setListing]=useState(null),[error,fail]=useState('');
+  useEffect(()=>{let active=true;
+    api.hostConnections().then(value=>{if(active)setListing(value);},e=>{if(active)fail(e.message);});
+    return ()=>{active=false;};
+  },[api]);
+  if(error)return h('small',{role:'alert'},t('noHostConnections'),' ',error);
+  if(!listing?.servers.length)return null;
   return h('label',null,t('importNative'),h('select',{value:'',onChange:e=>{
     const server=listing.servers.find(s=>s.name===e.target.value);
     if(server?.endpoint&&!server.reason)choose(server);
@@ -224,7 +222,7 @@ function DryRun({api,t,assemble,descriptor,sample,format,stamp}) {
   return h('div',null,h('small',null,t('dryHelp')),
     h('div',{className:'actions'},h('button',{type:'button',disabled:busy,onClick:run},t(busy?'working':sample.trim()?'dryRun':'checkConfig'))),
     visible?.error?h('p',{role:'alert'},visible.error):visible?.result?h('div',{role:'status'},
-      h('strong',null,t('decision-'+visible.result.decision)),h('div',null,visible.result.sessionId,' · ',visible.result.sandboxMode,' · ',visible.result.transport),
+      h('strong',null,t('decision-'+visible.result.decision)),h('div',null,[visible.result.sessionId,visible.result.sandboxMode,visible.result.transport].filter(Boolean).join(' · ')),
       visible.result.reason?h('p',null,visible.result.reason):null,visible.result.projected?h('pre',null,JSON.stringify(visible.result.projected,null,2)):null):null);
 }
 
@@ -271,9 +269,13 @@ const presetInfo = {
   'monitor.alert': ['Server alerts', '服务器告警', 'An MCP server advertising monitor.alert. The local CPU monitoring demo provides this schema.', '需要声明 monitor.alert 的 MCP 服务，可使用内置 CPU 监控示例。'],
   'research.experiment.completed': ['Experiment results', '科研实验完成', 'An MCP server advertising experiment results. The included regression demo provides this schema.', '需要声明实验结果的 MCP 服务，可使用内置回归实验示例。'],
 };
+// The Bridge qualifies provider events with the configured source ID.
+// Keep the legacy wire name for servers already using the unqualified form.
+presetInfo['resend.email.received']=presetInfo['email.received'];
 function presetRoute(event) {
   if(event==='github.issues')return {event,arguments:{repository:'',actions:['opened']},issue:{repository:''},instruction:'Read the referenced issue and prepare a diagnostic summary. Do not post a reply.'};
-  return structuredClone(scenarioPresets.find(p=>p.event===event));
+  const template=event==='resend.email.received'?'email.received':event;
+  return {...structuredClone(scenarioPresets.find(p=>p.event===template)),event};
 }
 
 function jsonObject(text,t) {
@@ -322,7 +324,7 @@ function ProjectionEditor({projection,schema,update,t}) {
     }},t('addCondition')));
 }
 
-function RouteEditor({source,copy,connections,api,t,commit,close,busy}) {
+function RouteEditor({source,copy,connections,api,t,commit,close,busy,row,pause}) {
   const fixed=Boolean(source&&!copy);
   const [draft,setDraft]=useState(()=>routeDraft(source,connections[0]?.id??'',copy));
   const [catalog,setCatalog]=useState(null),[catalogError,showCatalogError]=useState(''),[epoch,reload]=useState(0);
@@ -330,11 +332,19 @@ function RouteEditor({source,copy,connections,api,t,commit,close,busy}) {
   const [argsText,setArgs]=useState(()=>JSON.stringify(draft.arguments??{},null,2));
   const [sample,setSample]=useState(''),[sampleMode,setSampleMode]=useState('data'),[preview,setPreview]=useState('');
   const [error,setError]=useState(''),[preset,setPreset]=useState('');
+  const [suffix]=useState(()=>crypto.randomUUID().slice(-12));
+  const generatedId=(draft.event||'events').replace(/[^a-zA-Z0-9._-]+/g,'-').slice(0,80)+'-'+suffix;
+  const workspaceList=React.useId();
   const patch=fields=>{setDraft(old=>({...old,...fields}));setPreview('');setError('');};
   useEffect(()=>{
     const controller=new AbortController();
     const {signal}=controller;
     setCatalog(null);showCatalogError('');setPreview('');setError('');
+    function displayCatalog(list){
+      setCatalog(list);
+      if(!fixed&&list.length===1&&!list[0].unsupported)
+        setDraft(old=>old.event?old:{...old,event:list[0].name});
+    }
     async function discover() {
       if(draft.connection&&api.watchCatalog) {
         let previous;
@@ -342,21 +352,35 @@ function RouteEditor({source,copy,connections,api,t,commit,close,busy}) {
           if(signal.aborted)return;
           const signature=JSON.stringify(catalog);
           if(previous!==undefined && signature!==previous){setPreview('');setError(t('catalogChanged'));}
-          previous=signature;setCatalog(catalog);
+          previous=signature;displayCatalog(catalog);
         }
       }else{
         const catalog=draft.connection?await api.describe(draft.connection):source?.endpoint?await api.describeRoute(source.id):[];
-        if(!signal.aborted)setCatalog(catalog);
+        if(!signal.aborted)displayCatalog(catalog);
       }
     }
     discover().catch(error=>{if(!signal.aborted){setCatalog(null);setPreview('');showCatalogError(error.message);}});
     return ()=>controller.abort();
   },[draft.connection,source,epoch,api]);
-  useEffect(()=>{let active=true;api.targets().then(v=>{if(active)setTargets(v);},e=>{if(active)showTargetError(e.message);});return()=>{active=false;};},[api]);
+  useEffect(()=>{
+    if(!draft.wake)return;
+    let active=true;showTargetError('');
+    api.targets().then(v=>{if(active)setTargets(v);},e=>{if(active)showTargetError(e.message);});
+    return()=>{active=false;};
+  },[api,draft.wake]);
   const descriptor=catalog?.find(e=>e.name===draft.event);
   const validSchema=descriptor&&!descriptor.unsupported;
+  const session=targets.sessions.find(s=>s.id===draft.sessionId);
+  const sameDirectory=(a,b)=>/^[A-Za-z]:[\\/]/.test(a)&&/^[A-Za-z]:[\\/]/.test(b)
+    ? a.replaceAll('/','\\').replace(/\\+$/,'').toLowerCase()===b.replaceAll('/','\\').replace(/\\+$/,'').toLowerCase()
+    : a===b;
+  const conflict=session?.workspace&&draft.workspace&&!sameDirectory(draft.workspace,session.workspace);
+  const moving=fixed&&['sessionId','workspace','sandboxMode'].some(k=>draft[k]!==source[k]);
+  const pending=moving&&row?.queue?.pending>0;
+  const signature=JSON.stringify([draft.sessionId,draft.workspace,draft.sandboxMode,row?.queue?.pending]);
+  const [approved,approve]=useState('');
+  const needsPause=fixed&&row?.status!=='cancelled';
   const input=(key,label,props={})=>h('label',{key},t(label),h('input',{...props,value:draft[key]??'',onChange:e=>patch({[key]:e.target.value})}));
-  const check=(key,label)=>h('label',{className:'check'},h('input',{type:'checkbox',checked:!!draft[key],onChange:e=>patch({[key]:e.target.checked})}),t(label));
   const action=(key,fn,disabled=false)=>h('button',{type:'button',disabled:disabled||busy,onClick:fn},t(key));
   function selectEvent(event,usePreset=false) {
     const fields=usePreset?presetRoute(event):{event};
@@ -365,7 +389,13 @@ function RouteEditor({source,copy,connections,api,t,commit,close,busy}) {
   }
   function assemble() {
     if(!validSchema)throw Error(descriptor?.unsupported??t('noDescriptor'));
-    const route={...draft,arguments:jsonObject(argsText,t)};
+    const route={...draft,id:draft.id||generatedId,arguments:jsonObject(argsText,t)};
+    if(!route.wake){
+      for(const key of ['workspace','sessionId','sandboxMode','createSession','verify']){
+        if(fixed&&source.sessionId&&source[key]!==undefined)route[key]=source[key];
+        else delete route[key];
+      }
+    }
     if(!fixed&&route.issue)route.arguments={...route.arguments,repository:route.issue.repository,actions:['opened']};
     if(!matchesSchema(descriptor.inputSchema,route.arguments))throw Error(t('badArgs'));
     if(route.issue)issuePolicy(route.issue,route.arguments);
@@ -386,12 +416,14 @@ function RouteEditor({source,copy,connections,api,t,commit,close,busy}) {
   const schedule=draft.schedule??{};
   const scheduling=(key,value)=>patch({schedule:{...schedule,[key]:value}});
   const outputNames=draft.projection?Object.keys(draft.projection.fields):draft.issue?['repository','number','action']:[];
+  const missing=(draft.wake?[['sessionId','session'],['workspace','workspace'],['instruction','template']]:[]).filter(([k])=>!draft[k]?.trim());
   return h('fieldset',{className:'formBody',disabled:busy},
     h('div',{className:'heading'},h('h4',null,t(fixed?'edit':copy?'duplicate':'add')),action('cancel',close)),
     fixed?h('p',{className:'muted'},t('editHint')):null,
+    copy&&!draft.wake?h('p',{className:'muted'},t('copyWakeHint')):null,
     h('div',{className:'fields'},
       h('label',null,t('connection'),h('select',{disabled:fixed,value:draft.connection??'',onChange:e=>{selectEvent('');patch({connection:e.target.value});}},h('option',{value:''},source?.endpoint??t('select')),...connections.map(c=>h('option',{key:c.id},c.id)))),
-      input('id','id',{disabled:fixed,maxLength:128})),
+      fixed?input('id','id',{disabled:true}):null),
     catalogError?h('div',{role:'alert'},catalogError,' ',action('refresh',()=>reload(n=>n+1))):null,
     !draft.connection&&!source?.endpoint?h('p',null,t('noSource')):catalog===null&&!catalogError?h('p',{role:'status'},t('discovering')):null,
     catalog?.length===0&&draft.connection?h('p',null,t('noEvents')):null,
@@ -402,19 +434,28 @@ function RouteEditor({source,copy,connections,api,t,commit,close,busy}) {
     validSchema?h(React.Fragment,null,
       draft.event==='github.issues'?h('label',null,t('project'),h('input',{value:draft.issue?.repository??'',disabled:fixed,onChange:e=>patch({issue:{...draft.issue,repository:e.target.value}})})):null,
       !(draft.event==='github.issues'&&draft.issue)?h(SubscriptionArguments,{schema:descriptor.inputSchema,text:argsText,setText:v=>{setArgs(v);setPreview('');},disabled:fixed,t}):null,
+      draft.projection?.where?.length?h('small',null,t('activeFilters')+' · '+draft.projection.where.map(c=>c.path+' '+({eq:'=',gte:'≥',lte:'≤'}[c.op])+' '+String(c.value)).join(' · ')):null,
       h('details',{className:'editor'},h('summary',null,t('inputFields')),h('pre',null,JSON.stringify(descriptor.inputSchema,null,2))),
       h('details',{className:'editor'},h('summary',null,t('mapping')),
         h('label',{className:'check'},h('input',{type:'checkbox',checked:!!draft.projection,onChange:e=>patch({projection:e.target.checked?{fields:{},where:[]}:undefined})}),t('customMapping')),
         draft.projection?h(ProjectionEditor,{projection:draft.projection,schema:descriptor.payloadSchema,update:v=>patch({projection:v}),t}):null),
+      h('label',{className:'check'},h('input',{type:'checkbox',checked:!!draft.wake,onChange:e=>patch({wake:e.target.checked,sandboxMode:draft.sandboxMode??'read-only'})}),t('wake')),
+      !draft.wake?h('small',null,t('recordHint')):h(React.Fragment,null,
       h('h4',null,t('destination')),targetError?h('p',{role:'alert'},targetError):null,
-      h('div',{className:'fields'},
-        h('label',null,t('session'),h('input',{list:'mcp-event-sessions',disabled:fixed,value:draft.sessionId,onChange:e=>{
-          const id=e.target.value,target=targets.sessions.find(s=>s.id===id);patch({sessionId:id,...(target?.workspace?{workspace:target.workspace}:{})});}})),
-        h('datalist',{id:'mcp-event-sessions'},...targets.sessions.map(s=>h('option',{key:s.id,value:s.id},s.workspace))),
-        input('workspace','workspace',{list:'mcp-event-workspaces',disabled:fixed}),h('datalist',{id:'mcp-event-workspaces'},...targets.workspaces.map(w=>h('option',{key:w,value:w}))),
-        h('label',null,t('mode'),h('select',{value:draft.sandboxMode,disabled:fixed,onChange:e=>patch({sandboxMode:e.target.value})},...['read-only','workspace-write'].map(v=>h('option',{key:v},v))))),
-      check('wake','wake'),draft.wake?h('div',null,check('createSession','create'),h('label',null,t('template'),h('textarea',{rows:3,maxLength:2000,value:draft.instruction??'',onChange:e=>patch({instruction:e.target.value})}))):null,
+      h('label',{className:'check'},h('input',{type:'checkbox',checked:!!draft.createSession,onChange:e=>patch({
+        createSession:e.target.checked,sessionId:draft.sessionId||(e.target.checked?'events-'+suffix:'')})}),t('create')),
+      targets.sessions.length?h('label',null,t('chooseSession'),h('select',{value:session?.id??'',onChange:e=>{
+        const target=targets.sessions.find(s=>s.id===e.target.value);
+        patch({sessionId:target?.id??'',...(!draft.workspace&&target?{workspace:target.workspace}:{})});
+      }},h('option',{value:''},t('enterSession')),...targets.sessions.map(s=>h('option',{value:s.id,key:s.id},s.id+' · '+s.workspace)))):null,
+      h('div',{className:'fields'},input('sessionId','session'),
+        input('workspace','workspace',{list:workspaceList}),h('datalist',{id:workspaceList},...targets.workspaces.map(w=>h('option',{key:w,value:w}))),
+        h('label',null,t('mode'),h('select',{value:draft.sandboxMode,onChange:e=>patch({sandboxMode:e.target.value})},...['read-only','workspace-write'].map(v=>h('option',{key:v,value:v},t(v)))))),
+      conflict?h('div',{role:'alert'},t('sessionWorkspace')+' '+session.workspace,' ',action('useWorkspace',()=>patch({workspace:session.workspace}))):null,
+      h('label',null,t('template'),h('textarea',{rows:3,maxLength:2000,value:draft.instruction??'',onChange:e=>patch({instruction:e.target.value})}))),
+      draft.sessionId&&draft.wake&&!session&&!draft.createSession?h('small',null,t('missingSessionHint')):null,
       h('details',{className:'editor'},h('summary',null,t('advancedOptions')),
+        !fixed?input('id','id',{maxLength:128,placeholder:generatedId}):null,
         h('div',{className:'fields'},h('label',null,t('transport'),h('select',{value:draft.transport??'auto',onChange:e=>patch({transport:e.target.value})},...['auto',...descriptor.delivery].map(v=>h('option',{key:v},v)))),
           h('label',null,t('maxWakes'),h('input',{type:'number',min:1,max:100,step:1,value:draft.maxWakes??'',onChange:e=>patch({maxWakes:e.target.value===''?undefined:Number(e.target.value)})})),
           h('label',null,t('maxAge'),h('input',{type:'number',min:0,step:1,value:draft.maxAgeMs??'',onChange:e=>patch({maxAgeMs:e.target.value===''?undefined:Number(e.target.value)})})),
@@ -430,7 +471,11 @@ function RouteEditor({source,copy,connections,api,t,commit,close,busy}) {
         preview?h('pre',{role:'status'},preview):null,
         h(DryRun,{api,t,assemble,descriptor,sample,format:sampleMode,stamp:JSON.stringify([draft,descriptor,argsText,sample,sampleMode])})),
       error?h('p',{role:'alert'},error):null,
-      action('save',async()=>{try{await commit(assemble());}catch(e){setError(e.message);}},!draft.id||!draft.workspace||!draft.sessionId)):null);
+      draft.wake&&draft.verify?.file&&draft.sandboxMode==='read-only'?h('p',{role:'status'},t('readOnlyReport')):null,
+      needsPause?h('p',null,t('pauseToEdit'),' ',action('pauseHere',pause,['cancelling','resuming'].includes(row?.status))):null,
+      missing.length?h('p',null,t('missingFields')+' · '+missing.map(([,label])=>t(label)).join(' · ')):null,
+      pending?h('label',{className:'check'},h('input',{type:'checkbox',checked:approved===signature,onChange:e=>approve(e.target.checked?signature:'')}),t('movePending')+' ('+row.queue.pending+')'):null,
+      action('save',async()=>{try{await commit(assemble());}catch(e){setError(Object.hasOwn(words,e.message)?t(e.message):e.message);}},needsPause||(draft.wake&&!!conflict)||(pending&&approved!==signature)||missing.length>0)):null);
 }
 
 function EventHistory({id,api,t,epoch,navigate}) {
@@ -478,15 +523,29 @@ function EventHistory({id,api,t,epoch,navigate}) {
       h('span',null,t('page'),' ',pages.length),h('button',{type:'button',disabled:result?.nextBefore==null,onClick:()=>setPages(p=>[...p,result.nextBefore])},t('next'))):null);
 }
 
-function Connections({connections,routes,api,t,save,busy,ready,revision}) {
+function Connections({connections,routes,api,t,save,busy,ready,revision,startSubscription}) {
   const [draft,setDraft]=useState(null),[editing,setEditing]=useState(false),[confirm,setConfirm]=useState('');
   const [argsText,setArgs]=useState('[]'),[envText,setEnv]=useState('{}'),[approved,approve]=useState(false);
   function launchField(field,value){approve(false);setDraft(old=>({...old,stdio:{...old.stdio,[field]:value}}));}
   const [base,setBase]=useState(null),[message,tell]=useState(''),[testing,setTesting]=useState(false);
   const [reports,setReports]=useState({});
   const [expanded,expand]=useState(connections.length===0);
+  const initialized=React.useRef(false);
+  useEffect(()=>{
+    if(!ready||initialized.current)return;
+    initialized.current=true;
+    if(!connections.length){open(null);expand(true);}
+  },[ready,connections.length]);
   const dependencies=id=>routes.filter(route=>route.connection===id).map(route=>route.id);
   const signature=connection=>JSON.stringify([connection.id,connection.endpoint,connection.bearerRef,connection.stdio]);
+  function connectionName(){
+    if(draft?.id)return draft.id;
+    let base='local-process';
+    if(!draft?.stdio){try{base=new URL(draft.endpoint).hostname.replace(/[^a-zA-Z0-9._-]/g,'-').slice(0,100);}catch{return '';}}
+    let id=base,index=1;
+    while(connections.some(c=>c.id===id))id=base+'-'+(++index);
+    return id;
+  }
   function forget(id){setReports(old=>Object.fromEntries(Object.entries(old).filter(([key])=>key!==id)));}
   function open(connection){setArgs(JSON.stringify(connection?.stdio?.args??[]));setEnv(JSON.stringify(connection?.stdio?.credentialEnv??{}));approve(false);setEditing(!!connection);setDraft({...connection});setBase(revision);tell('');setConfirm('');}
   async function test(connection){
@@ -508,7 +567,7 @@ function Connections({connections,routes,api,t,save,busy,ready,revision}) {
   async function persist(){
     try {
       if(!editing&&connections.some(c=>c.id===draft.id))throw Error(t('duplicateId'));
-      const entry={...draft};
+      const entry={...draft,id:connectionName()};
       if(entry.stdio){
         if(!approved)throw Error(t('approveLaunch'));
         entry.stdio={...entry.stdio,args:JSON.parse(argsText),credentialEnv:JSON.parse(envText),authorized:true};
@@ -517,6 +576,7 @@ function Connections({connections,routes,api,t,save,busy,ready,revision}) {
       await api.validateConnection(entry);
       await save('connections',editing?connections.map(c=>c.id===entry.id?entry:c):[...connections,entry],base);
       forget(entry.id);setDraft(null);tell(t('ok'));
+      if(!connections.length&&!routes.length){expand(false);startSubscription(entry);}
     }catch(e){tell(e.message);}
   }
   return h('details',{className:'editor',open:expanded,onToggle:e=>expand(e.currentTarget.open)},h('summary',null,t('connections'),' · ',connections.length),
@@ -533,13 +593,13 @@ function Connections({connections,routes,api,t,save,busy,ready,revision}) {
         approve(false);setArgs('[]');setEnv('{}');
       }},h('option',{value:'http'},'HTTP'),h('option',{value:'stdio'},'stdio'))):null,
       !editing&&!draft.stdio?h(HostConnectionPicker,{api,t,choose:server=>setDraft({...draft,id:draft.id||(/^[A-Za-z0-9._-]{1,128}$/.test(server.name)?server.name:''),endpoint:server.endpoint,bearerRef:server.bearerRef})}):null,
-      h('div',{className:'fields'},...Object.entries(draft.stdio?{id:'cid'}:{id:'cid',endpoint:'endpoint',bearerRef:'credential'}).map(([key,label])=>h('label',{key},t(label),h('input',{disabled:key==='id'&&editing,value:draft[key]??'',onChange:e=>setDraft({...draft,[key]:e.target.value})})))),
+      h('div',{className:'fields'},...Object.entries(draft.stdio?{id:'cid'}:{endpoint:'endpoint',id:'cid',bearerRef:'credential'}).map(([key,label])=>h('label',{key},t(label),h('input',{disabled:key==='id'&&editing,placeholder:key==='id'?connectionName()||t('autoName'):key==='endpoint'?'https://…/mcp':undefined,value:draft[key]??'',onChange:e=>setDraft({...draft,[key]:e.target.value})}),key==='bearerRef'?h('small',null,t('credentialHint')):null))),
       draft.stdio?h('div',{className:'fields'},
         ...['command','cwd'].map(key=>h('label',{key},t('launch_'+key),h('input',{value:draft.stdio[key],onChange:e=>launchField(key,e.target.value)}))),
         h('label',null,t('launch_args'),h('textarea',{value:argsText,onChange:e=>{approve(false);setArgs(e.target.value);}})),
         h('label',null,t('launch_env'),h('textarea',{value:envText,onChange:e=>{approve(false);setEnv(e.target.value);}})),
         h('label',null,h('input',{type:'checkbox',checked:approved,onChange:e=>approve(e.target.checked)}),t('approveLaunch'))):null,
-      h('div',{className:'actions'},h('button',{disabled:!draft.id||(draft.stdio?!approved:!draft.endpoint),onClick:persist},t('saveConnection')),h('button',{onClick:()=>setDraft(null)},t('cancel')))):
+      h('div',{className:'actions'},h('button',{disabled:!connectionName()||(draft.stdio?!approved:!draft.endpoint),onClick:persist},t(!connections.length&&!routes.length?'saveFirstConnection':'saveConnection')),h('button',{onClick:()=>setDraft(null)},t('cancel')))):
       h('button',{disabled:busy||!ready,onClick:()=>open(null)},t('addConnection')),
     message?h('p',{role:'status'},message):null);
 }
@@ -547,10 +607,16 @@ function Connections({connections,routes,api,t,save,busy,ready,revision}) {
 function Page({form,t,api,navigate}) {
   const [rows,setRows]=useState(null),[picked,pick]=useState(''),[busy,setBusy]=useState(false);
   const [error,fail]=useState(''),[notice,tell]=useState(''),[epoch,refresh]=useState(0);
-  const [editor,setEditor]=useState(null),[remove,setRemove]=useState(null);
+  const [editors,setEditors]=useState({}),[remove,setRemove]=useState(null);
+  const historyRef=React.useRef(null);
   const state=form?.state,value=state?.value??{},connections=value.connections??[],routes=value.subscriptions??[];
   const ready=state?.status==='ready'&&state.writable!==false;
-  function openEditor(source,copy=false){setEditor({source,copy,revision:state.revision});tell('');setRemove(null);}
+  const draftKey=source=>source?'row:'+source.id:'new';
+  function openEditor(source,copy=false,available=connections){
+    setEditors(old=>({...old,[draftKey(source)]:{source,copy,connections:available}}));
+    tell('');setRemove(null);
+  }
+  function closeEditor(key){setEditors(old=>{const next={...old};delete next[key];return next;});}
   useEffect(()=>{
     let active=true,timer;
     async function read(){try{if(!api)throw Error(t('offline'));const list=await api.overview();if(active){setRows(list);fail('');}}
@@ -564,43 +630,62 @@ function Page({form,t,api,navigate}) {
   }
   async function act(fn){if(busy)return;setBusy(true);tell('');try{await fn();refresh(n=>n+1);}catch(e){tell(String(e.message??e));}finally{setBusy(false);}}
   const selected=rows?.find(r=>r.id===picked)??rows?.[0];
-  const route=routes.find(r=>r.id===selected?.id);
   const label=k=>k&&Object.hasOwn(words,k)?t(k):String(k??t('none'));
   function button(key,fn,disabled=false){return h('button',{type:'button',disabled:busy||disabled,onClick:fn},t(key));}
-  async function commit(draft) {
+  async function commit(editor,draft) {
     if(busy)return;
     setBusy(true);
     try {
       const replace=editor.source&&!editor.copy;
+      if(replace&&JSON.stringify(routes.find(r=>r.id===draft.id))!==JSON.stringify(editor.source))throw Error(t('staleDraft'));
+      const connection=list=>list.find(c=>c.id===draft.connection);
+      if(JSON.stringify(connection(editor.connections))!==JSON.stringify(connection(connections)))throw Error(t('staleDraft'));
       if(!replace&&routes.some(r=>r.id===draft.id))throw Error(t('duplicateId'));
       await api.validateRoute(draft);
-      await save('subscriptions',replace?routes.map(r=>r.id===draft.id?draft:r):[...routes,draft],editor.revision);
-      setEditor(null);pick(draft.id);tell(t('ok'));
+      await save('subscriptions',replace?routes.map(r=>r.id===draft.id?draft:r):[...routes,draft],state.revision);
+      closeEditor(draftKey(editor.source));pick(draft.id);tell(t('ok'));
     }finally{setBusy(false);}
   }
+  function renderEditor(key,row){
+    const editor=editors[key];
+    return editor?h(RouteEditor,{source:editor.source,copy:editor.copy,connections:editor.connections,api,t,row,
+      pause:()=>act(async()=>{if(!await api.pause(row.id))throw Error(t('stale'));}),
+      commit:draft=>commit(editor,draft),close:()=>closeEditor(key),busy:busy||!ready}):null;
+  }
+  function subscription(row) {
+    const route=routes.find(r=>r.id===row.id),key='row:'+row.id;
+    const paused=['blocked','cancelled'].includes(row.status);
+    return h('article',{className:'subscription',key:row.id,'aria-label':row.id},
+      h('div',{className:'route'},h('div',null,h('strong',null,row.id),
+        h('div',{className:'routeMeta'},h('i',{className:'signal '+row.status,'aria-hidden':true}),label(row.status),' · ',route?.wake?row.sessionId:t('observe-only'))),
+        h('div',{className:'actions'},
+          row.status==='blocked'?button('pause',()=>act(()=>api.pause(row.id))):null,
+          button(paused?'resume':'pause',()=>act(async()=>{if(!await api[paused?'resume':'pause'](row.id))throw Error(t('stale'));})),
+          route?button('edit',()=>openEditor(route),!ready||!!editors[key]):null,
+          button('history',()=>{pick(row.id);historyRef.current?.scrollIntoView({block:'start'});}))),
+      row.lastError||row.waiting||row.activation||row.gaps||row.possibleGaps?h('div',{className:'diagnostic'},...[
+        row.lastError&&label(row.lastError),row.waiting&&label(row.waiting),
+        row.hostMode&&route&&t('modeComparison')+' · '+label(row.hostMode)+' / '+label(route.sandboxMode),
+        row.waiting==='wake-limit'&&t('budgetHelp'),row.activation&&label(row.activation),
+        row.gaps&&t('gap')+' · '+row.gaps,row.possibleGaps&&t('possibleGap')+' · '+row.possibleGaps,
+      ].filter(Boolean).map((line,i)=>h('p',{key:i},line))):null,
+      row.status==='cancelled'&&row.queue?.pending>0?h(PendingDisposition,{id:row.id,api,t,refresh:()=>refresh(n=>n+1)}):null,
+      renderEditor(key,row),
+      route?h('details',null,h('summary',null,t('moreActions')),h('div',{className:'actions'},
+        button('duplicate',()=>openEditor(route,true),!ready||!!editors[key]),
+        button(remove?.id===row.id?'confirm':'remove',()=>{
+          if(remove?.id!==row.id){setRemove({id:row.id,revision:state.revision});return;}
+          act(async()=>{await api.prepareRemoval(row.id);await save('subscriptions',routes.filter(r=>r.id!==row.id),remove.revision);setRemove(null);});
+        },!ready||!!editors[key]),remove?.id===row.id?button('cancel',()=>setRemove(null)):null)):null);
+  }
   return h('div',{className:'mcp-events'},
-    h(Connections,{connections,routes,api,t,save,busy,ready:ready&&!!api,revision:state?.revision}),
-    h('section',null,h('div',{className:'heading'},h('h4',null,t('subscriptions')),h('div',{className:'actions'},button('refresh',()=>refresh(x=>x+1)),button('add',()=>openEditor(null),!ready||!api||!connections.length||!!editor))),
+    h(Connections,{connections,routes,api,t,save,busy,ready:ready&&!!api,revision:state?.revision,startSubscription:c=>openEditor(null,false,[c])}),
+    h('section',null,h('div',{className:'heading'},h('h4',null,t('subscriptions')),h('div',{className:'actions'},button('refresh',()=>refresh(x=>x+1)),button('add',()=>openEditor(null),!ready||!api||!connections.length||!!editors.new))),
       error?h('p',{role:'alert'},error):null,
       !rows&&!error?h('p',{role:'status'},t('working')):rows?.length===0?h('p',{className:'muted'},t(connections.length?'noRoutes':'noSource')):null,
-      ...(rows??[]).map(row=>h('div',{className:'route',key:row.id},h('div',null,
-        h('button',{className:row===selected?'routeName chosen':'routeName','aria-pressed':row===selected,onClick:()=>{pick(row.id);setRemove(null);}},row.id),
-        h('div',{className:'routeMeta'},h('i',{className:'signal '+row.status,'aria-hidden':true}),label(row.status),row.transport?' · '+row.transport:'',' · ',row.sessionId)),
-        row.status==='blocked'?button('pause',()=>act(async()=>{await api.pause(row.id);})):null,
-        button(['blocked','cancelled'].includes(row.status)?'resume':'pause',()=>act(async()=>{
-          if(!await api[['blocked','cancelled'].includes(row.status)?'resume':'pause'](row.id))throw Error(t('stale'));})))),
-    selected?h('div',{className:'selectedActions'},h('div',{className:'actions'},
-      route?button('edit',()=>openEditor(route),!ready||!!editor):null,route?button('duplicate',()=>openEditor(route,true),!ready||!!editor):null,
-      route?button(remove?.id===route.id?'confirm':'remove',()=>{if(remove?.id!==route.id){setRemove({id:route.id,revision:state.revision});return;}
-        act(async()=>{await api.prepareRemoval(route.id);await save('subscriptions',routes.filter(r=>r.id!==route.id),remove.revision);setRemove(null);});},!ready||!!editor):null,
-      remove?button('cancel',()=>setRemove(null)):null),
-      selected.status==='cancelled'&&selected.queue?.pending>0?h(PendingDisposition,{key:selected.id,id:selected.id,api,t,refresh:()=>refresh(n=>n+1)}):null,
-      selected.lastError||selected.waiting||selected.activation||selected.gaps||selected.possibleGaps?h('div',{className:'diagnostic'},...[
-        selected.lastError&&label(selected.lastError),selected.waiting&&label(selected.waiting),selected.waiting==='wake-limit'&&t('budgetHelp'),selected.activation&&label(selected.activation),
-        selected.gaps&&t('gap')+' · '+selected.gaps,selected.possibleGaps&&t('possibleGap')+' · '+selected.possibleGaps,
-      ].filter(Boolean).map((line,i)=>h('p',{key:i},line))):null):null),
-    editor?h('section',null,h(RouteEditor,{key:(editor.source?.id??'new')+'-'+editor.copy,source:editor.source,copy:editor.copy,connections,api,t,commit,close:()=>setEditor(null),busy:busy||!ready})):null,
-    selected&&api?h(EventHistory,{key:selected.id,id:selected.id,api,t,epoch,navigate}):null,
+      renderEditor('new'),
+      ...(rows??[]).map(subscription)),
+    selected&&api?h('div',{ref:historyRef},h(EventHistory,{key:selected.id,id:selected.id,api,t,epoch,navigate})):null,
     api?h(DiagnosticReport,{api,t}):null,
     notice?h('p',{className:'notice',role:'status'},notice):null);
 }
@@ -664,7 +749,28 @@ Object.assign(words,{
   maxWakes:['Wake budget (1–100, blank for unlimited)','唤醒次数上限（1–100，留空为不限）'],budgetHelp:['To admit queued work, pause this subscription, increase its finite wake budget, save and resume.','若需继续处理积压事件，请暂停订阅，调高有限唤醒次数上限，保存后恢复。'],usedBy:['Used by subscriptions','使用此连接的订阅'],clearFilters:['Clear filters','清除筛选'],reloadHistory:['Reload history','重新读取历史'],
   unknownHelp:['Check the destination Session for this delivery ID and verify any external action before starting another task.','请在目标会话中核对本次投递 ID 和已有工具操作，确认外部结果后再决定是否发起新任务。'],
   edit:['Edit','编辑'],duplicate:['Duplicate','复制'],drop:['Remove','移除'],duplicateId:['This ID is already in use.','此 ID 已被使用。'],
-  editHint:['Pause and drain the subscription before changing task rules. Duplicate it for a different source or destination.','修改任务规则前请先暂停并完成队列中的任务。更换来源或目标时请复制订阅。'],
+  editHint:['Edit the destination here. Changing the event source requires a new subscription.','可以直接修改投递目标。若要改订阅的事件来源，请新建订阅。'],
+  moreActions:['More actions','更多操作'],staleDraft:['This subscription or connection changed. Reopen the editor to see its current settings.','此订阅或连接已有改动，请关闭编辑框并重新打开以查看最新配置。'],
+  chooseSession:['Use an existing Session','选择已有会话'],enterSession:['Enter a Session ID below','手动填写会话 ID'],
+  sessionWorkspace:['The selected Session uses this directory:','所选会话使用的目录为'],useWorkspace:['Use this directory','使用此目录'],
+  'read-only':['Read files only','只读文件'],'workspace-write':['Allow writes within the workspace','允许写入工作区'],
+  missingSessionHint:['This Session is not listed. Enable creation if you want the first event to open it.','会话列表中没有这个 ID。如需在首个事件到达时创建会话，请勾选「会话不存在时创建」。'],
+  copyWakeHint:['This copy starts in record-only mode. Enable agent wake to run its task.','副本默认只记录事件。若要执行任务，请在此副本中勾选「唤醒 Agent」。'],
+  missingFields:['To save, complete','保存前请填写'],
+  autoName:['Named automatically','自动命名'],credentialHint:['For an authenticated service, enter its DSH credential name, e.g. BRIDGE_MCP_SECRET. Leave blank for a public service.','需要鉴权时填写 DSH 中的凭证名称，如 BRIDGE_MCP_SECRET。公开服务可留空。'],
+  recordHint:['Events appear in history. Enable agent wake to send them to a Session.','收到的事件会出现在事件历史中。勾选「唤醒 Agent」后，可以选择执行任务的会话。'],
+  activeFilters:['Only events matching','仅处理符合以下条件的事件'],
+  saveFirstConnection:['Save and configure first subscription','保存并配置首条订阅'],
+  modeComparison:['Host / subscription permissions','宿主权限 / 订阅权限'],
+  MISSING_OR_INVALID_BEARER:['DSH could not supply this bearer. Check its saved credential name and value, then test again.','DSH 无法提供此 Bearer。请核对宿主中保存的凭证名称与值，再点「测试连接」。'],
+  pauseToEdit:['Pause to apply changes. After saving, resume when ready.','保存修改前需暂停本条订阅。保存后可点击「恢复」继续处理事件。'],pauseHere:['Pause this subscription','暂停本条订阅'],
+  readOnlyReport:['This sandbox only allows reading files. A task that writes a report needs workspace write access in both the subscription and the host Session.','当前沙箱只允许读取文件。如果任务要生成报告，请在订阅和宿主会话中都选择允许写入工作区的权限。'],
+  movePending:['Send the waiting events to this destination when I resume','恢复后，将尚未交接的待投递事件发往此目标'],
+  'target-in-flight':['Wait for the existing handoff to finish before changing its destination.','已有任务正在交接或仍占用会话，请等它结束后再修改目标。'],
+  'session-directory-mismatch':['The Session directory differs from the subscription. Edit its destination.','会话目录与订阅目录不同，请在本条订阅中编辑投递目标。'],
+  'sandbox-directory-mismatch':['The host sandbox uses a different workspace. Check the Session workspace in DSH.','宿主沙箱使用了另一个工作区，请检查 DSH 会话的工作区。'],
+  'sandbox-mode-mismatch':['The Session permissions differ from the subscription sandbox. Check both before changing the destination.','会话的实际权限与订阅选择的沙箱模式不同。请核对会话权限，再编辑本条订阅。'],
+  'extra-writable-roots':['The Session can write outside the authorized directory. Choose a Session restricted to this workspace.','会话还可写入其他目录。请选择只能写入此工作区的会话。'],
   connectionInUse:['Subscriptions use this connection. Create another connection to change the source.','有订阅正在使用此连接。更换来源时请新建连接。'],
   addConnection:['Add connection','添加连接'],testConnection:['Test connection','测试连接'],oneEvent:['event','个事件类型'],eventTypes:['events','个事件类型'],
   destination:['Destination','投递目标'],persistedFields:['Stored projection','已存储的投影'],expectedObject:['Enter a JSON object.','请输入 JSON 对象。'],
@@ -705,6 +811,7 @@ const css = `
 .mcp-events .formBody{border:0;min-width:0;padding:0;margin:0}.mcp-events textarea{resize:vertical;max-width:100%;box-sizing:border-box}
 .mcp-events dl{display:grid;grid-template-columns:max-content minmax(8rem,1fr);gap:.2rem .6rem;margin:.5rem 0}.mcp-events dt{color:var(--dsw-alias-label-secondary,GrayText)}.mcp-events dd{margin:0;overflow-wrap:anywhere}
 .mcp-events .diagnostic{border-inline-start:2px solid var(--dsw-alias-border-l2,GrayText);padding-inline-start:.65rem}.mcp-events .diagnostic p{margin:0}.mcp-events fieldset:disabled{opacity:.7}
+.mcp-events .subscription{padding:8px 0 12px;border-bottom:1px solid var(--dsw-alias-border-l2,GrayText)}.mcp-events .subscription>details>summary{font-size:.88em;font-weight:400}.mcp-events .subscription>.formBody{border-inline-start:2px solid var(--dsw-alias-border-l2,GrayText);padding-inline-start:12px}
 `;
 
 return {name:'dsh-mcp-events-settings',inject:['slots','locale','remote'],async apply(ctx){

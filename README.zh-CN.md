@@ -1,5 +1,7 @@
 # dsh-mcp-events
 
+[第一次使用：配置连接、收到事件、授权任务，以及四种场景的完整步骤](docs/GUIDE.zh-CN.md)
+
 V1.0 发布候选版，适配 Desktop 0.2.2-rc.5。在「插件 → dsh-mcp-events → 包含的组件 → dsh-mcp-events」打开控制页。先保存连接地址和凭证名称，再发现事件，选择事件、会话、工作区及沙箱。默认仅记录事件。需要自动执行时，勾选唤醒并填写固定任务；可选择在会话缺失时创建。暂停保留游标和待办。历史分列展示投递、任务和文件验证。配置验证时，填写工作区内的文件名和报告必须包含的文字。
 
 从 0.5.0-dev.2 升至 V0.6 会更新查询索引，队列数据库继续使用 schema 4。需要回退时，请在停用插件后先备份数据库。旧版在途任务按实际发出的指令验收。观察超时后，仍在运行的宿主会话继续占用并发名额。同一工作区内写同一验证文件的任务会依次执行。
@@ -29,7 +31,7 @@ V0.3 验收使用 GitHub 对真实测试 Issue 的重新投递。DeepSeek Flash 
 如果 Desktop 的 CLI 已加入 PATH，下载候选安装包后，先按下文初始化并退出 Desktop，然后在下载目录执行以下两条命令。
 
 ```powershell
-dsh plugin --profile desktop add .\dsh-mcp-events-1.0.0-rc.1.tgz --ignore-scripts
+dsh plugin --profile desktop add .\dsh-mcp-events-1.0.0-rc.2.tgz --ignore-scripts
 dsh plugin --profile desktop list dsh-mcp-events --depth 0
 ```
 
@@ -38,7 +40,7 @@ dsh plugin --profile desktop list dsh-mcp-events --depth 0
 ```powershell
 .\scripts\install.ps1
 # 已有压缩包时
-.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-1.0.0-rc.1.tgz
+.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-1.0.0-rc.2.tgz
 ```
 
 首次使用请先打开一次 Desktop，使其初始化 profile。欢迎界面中可以选择「添加 API Key → 稍后配置」进入主窗口。仅记录事件和 Dry Run 可以在配置模型前使用。等任务结束后完全退出再安装。默认安装到 desktop profile，初始订阅为空。要在隔离目录试装，在新的 PowerShell 中把 `DSH_HOME` 指到新目录后执行。SDK 用户可加 `-Profile sdk`。全新的独立目录优先用自动初始化的 SDK profile。
@@ -62,10 +64,10 @@ V0.4 引入 Schema 驱动的轮询订阅、字段映射、条件过滤和事件�
 
 ## 升级、回退和卸载
 
-在可信源码目录运行安装器，保留上一版安装包及其校验值。在 Desktop 暂停订阅，等在途任务结束后退出宿主，再备份该 profile 的 `cordis.patch.yml`、私有队列数据库及同目录的 SQLite 辅助文件。此次升级沿用 schema 4，已有订阅保留原 ID、游标和唤醒记录。
+在可信源码目录运行安装器，保留上一版安装包及其校验值。在 Desktop 暂停订阅，等在途任务结束后退出宿主，再备份该 profile 的 `cordis.patch.yml`、私有队列数据库及同目录的 SQLite 辅助文件。已有订阅保留原 ID、游标和唤醒记录。RC2 首次修改已有投递目标时会将队列标为 schema 5；回退 RC1 请恢复修改前的配套备份。
 
 ```powershell
-.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-1.0.0-rc.1.tgz
+.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-1.0.0-rc.2.tgz
 .\scripts\install.ps1 -Action Verify
 # 选用上一版可信安装包回退
 .\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.9.0-dev.1.tgz

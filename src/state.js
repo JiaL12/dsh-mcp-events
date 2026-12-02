@@ -24,6 +24,7 @@ export function checkStateLocation(file, workspaces) {
   }
   const physical = resolve(realpathSync.native(parent), relative(parent, file));
   for (const workspace of workspaces) {
+    if (workspace===undefined) continue; // An observation-only subscription has no filesystem authority.
     const path = relative(realpathSync.native(workspace), physical);
     if (!path || (!isAbsolute(path) && path !== '..' && !path.startsWith('..' + sep))) {
       throw new Error('Keep the state database outside authorized Session workspaces');
@@ -51,7 +52,7 @@ export function openStore(file, workspaces = []) {
   try {
     exec('PRAGMA busy_timeout=800; PRAGMA locking_mode=EXCLUSIVE; PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON');
     const version = db.prepare('PRAGMA user_version').get().user_version;
-    if (![0,1,2,3,4].includes(version)) throw new Error('Unsupported queue database version');
+    if (![0,1,2,3,4,5].includes(version)) throw new Error('Unsupported queue database version');
     transaction(() => {exec(`
       CREATE TABLE IF NOT EXISTS subscriptions (
         id TEXT PRIMARY KEY, config TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
@@ -76,6 +77,10 @@ export function openStore(file, workspaces = []) {
       );
     `);
       exec(scheduleSchema);
+      exec(`CREATE TABLE IF NOT EXISTS prior_task_targets (
+        message_id TEXT PRIMARY KEY REFERENCES tasks(message_id) ON DELETE CASCADE,
+        session_id TEXT NOT NULL, workspace TEXT NOT NULL
+      )`);
       if (version < 3) exec(`
         ALTER TABLE tasks ADD COLUMN contract INTEGER CHECK(contract IN (1,2));
         ALTER TABLE tasks ADD COLUMN held INTEGER NOT NULL DEFAULT 0 CHECK(held IN (0,1));
@@ -83,7 +88,7 @@ export function openStore(file, workspaces = []) {
         CREATE INDEX tasks_held ON tasks(message_id) WHERE held=1;
 
       `);
-      exec('PRAGMA user_version=4');
+      if(version<4)exec('PRAGMA user_version=4');
     });
   } catch (error) {db.close(); throw error;}
 
@@ -117,21 +122,37 @@ export function openStore(file, workspaces = []) {
     const config=JSON.stringify(canonical(route));
     const row=lookup.get(route.id);
     if (!row || row.config===config) return {config,row};
-    // These fields bind the upstream cursor, deduplication keys and native destination.
-    // Reusing an ID for a different stream could skip or replay unrelated events.
+    // Only the upstream identity owns the cursor and deduplication namespace.
     const previous=JSON.parse(row.config);
-    for (const field of ['endpoint','bearerRef','event','args','sessionId','workspace','sandboxMode']) {
+    for (const field of ['endpoint','bearerRef','event','args']) {
       if (JSON.stringify(previous[field])!==JSON.stringify(canonical(route[field])))
-        throw Error('Subscription identity changed; use a new id to authorize a different stream or target');
+        throw Error('Subscription identity changed; use a new id to authorize a different stream');
     }
-    if (row.enabled || (hasWork(route.id) && !extendsExhaustedBudget(route,previous,config)))
+    const targetKeys=['sessionId','workspace','sandboxMode'];
+    const changedTarget=targetKeys.some(k=>previous[k]!==route[k]);
+    if (row.enabled) throw Error('Subscription policy changed; pause before editing');
+    if (changedTarget) {
+      const attempted=statement("SELECT 1 FROM events WHERE subscription=? AND (state='dispatching' OR (state='pending' AND attempts>0)) LIMIT 1");
+      if (heldTask.get(route.id) || attempted.get(route.id)) throw Error('target-in-flight');
+      const withTarget={...previous};
+      for (const key of targetKeys) withTarget[key]=route[key];
+      if (JSON.stringify(canonical(withTarget))===config) return {config,row,previousTarget:previous};
+    }
+    if (hasWork(route.id) && !extendsExhaustedBudget(route,previous,config))
       throw Error('Subscription policy changed; finish queued work and pause before editing');
-    return {config,row};
+    return {config,row,previousTarget:changedTarget?previous:undefined};
   }
   function registerAll(routes) {
     transaction(()=>{
       for (const route of routes) {
-        const {config,row}=authorization(route);
+        const {config,row,previousTarget}=authorization(route);
+        if (previousTarget) {
+          // Older readers infer every receipt's destination from the current route.
+          exec('PRAGMA user_version=5');
+          statement(`INSERT OR IGNORE INTO prior_task_targets(message_id,session_id,workspace)
+            SELECT t.message_id,?,? FROM events e JOIN tasks t USING(message_id) WHERE e.subscription=?`)
+            .run(previousTarget.sessionId??null,previousTarget.workspace??null,route.id);
+        }
         if (!row) statement('INSERT INTO subscriptions(id,config) VALUES(?,?)').run(route.id,config);
         else if (row.config!==config) statement('UPDATE subscriptions SET config=? WHERE id=?').run(config,route.id);
       }

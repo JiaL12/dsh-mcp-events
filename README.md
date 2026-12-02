@@ -1,5 +1,7 @@
 # dsh-mcp-events
 
+[Start here: connect a service, receive an event and authorize a task, with four setup recipes](docs/GUIDE.md)
+
 V1.0 release candidate for Desktop 0.2.2-rc.5. Open Plugins → dsh-mcp-events → Included components → dsh-mcp-events. Save a connection and credential reference, discover events, then choose a Session, workspace and sandbox. Subscriptions start in observation mode unless you explicitly authorize a wake and its task. You can authorize creation of a missing Session. Pause preserves the cursor and queued work. History tracks delivery, the native turn outcome and an optional changed-file/required-text check separately.
 
 V0.6 retains schema version 4 and updates query indexes. For rollback, stop the plugin and back up the database before upgrading. In-flight jobs retain the verification instructions originally sent to the host. A running Session keeps its slot after observation times out. Jobs sharing a verification file run sequentially.
@@ -29,7 +31,7 @@ V0.3 was tested by requesting a real GitHub redelivery of the opened event for a
 If the Desktop CLI is already on your PATH and you have downloaded the candidate tarball, first initialize and quit Desktop as described below. Run the two commands from the download directory.
 
 ```powershell
-dsh plugin --profile desktop add .\dsh-mcp-events-1.0.0-rc.1.tgz --ignore-scripts
+dsh plugin --profile desktop add .\dsh-mcp-events-1.0.0-rc.2.tgz --ignore-scripts
 dsh plugin --profile desktop list dsh-mcp-events --depth 0
 ```
 
@@ -38,7 +40,7 @@ From the source directory, run the following in PowerShell. The script builds a 
 ```powershell
 .\scripts\install.ps1
 # With a prebuilt archive (no npm pack step)
-.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-1.0.0-rc.1.tgz
+.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-1.0.0-rc.2.tgz
 ```
 
 Open Desktop once to initialize its profile. In the welcome window you can open the API-key setup and choose to configure it later. Recording events and running a Dry Run work before a model is configured. After its tasks finish, fully quit Desktop before installing. Installation defaults to the Desktop profile and enables zero subscriptions. To trial an isolated profile, open a fresh shell, set `DSH_HOME` to a new directory and add `-Profile sdk`. The SDK profile initializes automatically. A new Desktop home needs the Desktop initialization step.
@@ -62,10 +64,10 @@ V0.4 introduced schema-based Poll arguments, filtered field mapping and event pr
 
 ## Upgrade, rollback and removal
 
-Run the installer from a trusted checkout. Keep the previous tarball and its checksum. In Desktop, pause subscriptions and let in-flight tasks finish. Quit the host, save the profile's `cordis.patch.yml` and copy the private queue database and any SQLite sidecar files together before changing versions. Old routes load with their existing IDs, cursors and wake reservations. This preview uses queue schema 4.
+Run the installer from a trusted checkout. Keep the previous tarball and its checksum. In Desktop, pause subscriptions and let in-flight tasks finish. Quit the host, save the profile's `cordis.patch.yml` and copy the private queue database and any SQLite sidecar files together before changing versions. Old routes load with their existing IDs, cursors and wake reservations. RC2 marks the queue as schema 5 when an existing destination is first changed. RC1 can read the pre-change schema 4 backup.
 
 ```powershell
-.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-1.0.0-rc.1.tgz
+.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-1.0.0-rc.2.tgz
 .\scripts\install.ps1 -Action Verify
 # Select the previous trusted tarball to roll back the package
 .\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.9.0-dev.1.tgz

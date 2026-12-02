@@ -57,8 +57,10 @@ function validatedRoutes(config, connections) {
   const ids = new Set();
   return config.subscriptions.map(route => {
     if (!record(route) || !validId(route.id) || ids.has(route.id)) throw new Error('Each subscription needs a unique id');
-    if (!validId(route.sessionId) || !validEventName(route.event) || typeof route.wake !== 'boolean') throw new Error('Specify the exact Session, event and wake policy');
-    if (!['read-only', 'workspace-write'].includes(route.sandboxMode)) throw new Error('Explicitly authorize read-only or workspace-write');
+    if (!validEventName(route.event) || typeof route.wake !== 'boolean') throw new Error('Specify the event and wake policy');
+    const needsTarget=route.wake || route.sessionId!==undefined || route.workspace!==undefined || route.sandboxMode!==undefined || route.createSession || route.verify;
+    if (needsTarget && !validId(route.sessionId)) throw new Error('Specify the exact Session');
+    if (needsTarget && !['read-only', 'workspace-write'].includes(route.sandboxMode)) throw new Error('Explicitly authorize read-only or workspace-write');
     if (route.wake && (typeof route.instruction !== 'string' || !route.instruction.trim() || route.instruction.length > 2000)) throw new Error('Automatic wakes require a short operator-authored instruction');
     const source = route.connection ? connections.get(route.connection) : route;
     if (route.stdio!==undefined) throw Error('Select an explicitly authorized stdio connection');
@@ -80,7 +82,7 @@ function validatedRoutes(config, connections) {
     ids.add(route.id);
     return {
       id: route.id, ...(schedule?{schedule}:{}), endpoint: route.connection ? source.endpoint : eventEndpoint(source.endpoint), event: route.event,
-      sessionId: route.sessionId, workspace: localDirectory(route.workspace), sandboxMode: route.sandboxMode,
+      ...(needsTarget?{sessionId:route.sessionId,workspace:localDirectory(route.workspace),sandboxMode:route.sandboxMode}:{}),
       wake: route.wake, instruction: route.instruction, args: structuredClone(args), ...(projection?{projection}:{}), issue, bearerRef:source.bearerRef,
       ...(route.createSession ? {createSession:true} : {}), ...(verify ? {verify} : {}),
       ...(route.maxAgeMs===undefined ? {} : {maxAgeMs:boundedInteger(route.maxAgeMs,'maxAgeMs',0,Number.MAX_SAFE_INTEGER)}),
@@ -233,9 +235,14 @@ export function start(ctx, config, options = {}) {
     }
     if (agent.status !== 'idle') {state.waiting='session-busy';return;}
     const policy = ctx.sandboxPolicy.resolve({session:agent.session});
-    if (!agent.session.header.cwd || localDirectory(agent.session.header.cwd) !== route.workspace || localDirectory(policy.workspaceRoot) !== route.workspace || policy.mode !== route.sandboxMode || policy.additionalWritableRoots?.length) {
-      state.waiting='policy-denied';return;
+    if (!agent.session.header.cwd || localDirectory(agent.session.header.cwd) !== route.workspace) {state.waiting='session-directory-mismatch';return;}
+    if (!policy.workspaceRoot || localDirectory(policy.workspaceRoot) !== route.workspace) {state.waiting='sandbox-directory-mismatch';return;}
+    if (policy.mode !== route.sandboxMode) {
+      state.waiting='sandbox-mode-mismatch';
+      state.hostMode=['read-only','workspace-write','danger-full-access'].includes(policy.mode)?policy.mode:undefined;
+      return;
     }
+    if (policy.additionalWritableRoots?.length) {state.waiting='extra-writable-roots';return;}
     if (entry.state === 'pending') {
       const blocker=admissionBlocker(route,store.claims().filter(activeClaim),maxConcurrent);
       if (blocker) {state.waiting=blocker;return;}
@@ -384,6 +391,7 @@ export function start(ctx, config, options = {}) {
     return structuredClone({disposed:false,subscriptions:[...active.values()].map(state => ({
       id:state.route.id,sessionId:state.route.sessionId,activation:state.activation,transport:state.transport,availableModes:state.availableModes,possibleGaps:store.possibleGaps(state.route.id),status:state.status,lastError:state.pollError??state.lastError,waiting:state.waiting,polls:state.polls,catalog:state.catalog,
       cursor:store.subscription(state.route.id).cursor,gaps:store.subscription(state.route.id).cursor_gaps,
+      ...(state.waiting==='sandbox-mode-mismatch'&&state.hostMode?{hostMode:state.hostMode}:{}),
       queue:store.summary(state.route.id),...(includeHistory?{recent:store.history(state.route.id)}:{}),
     })),audit});
   }
@@ -503,7 +511,7 @@ export function start(ctx, config, options = {}) {
     if(disposeTask || !active.has(id) || !Number.isSafeInteger(seq) || seq<=0) return null;
     const binding=store.receiptTarget(id,seq);
     if(!binding) return null;
-    return findReceiptTurn(ctx,binding,active.get(id).route,localDirectory,discoveryAbort.signal);
+    return findReceiptTurn(ctx,binding,localDirectory,discoveryAbort.signal);
   }
   function validateRoute(route) {
     const all=draftRoutes(route);

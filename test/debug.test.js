@@ -47,7 +47,6 @@ test('shareable diagnostics select only fixed enums and counters, omitting opera
 
 test('receipt navigation observes only the authorized native Session and disposes the read without resolving an Agent',async t=>{
   const workspace=realpathSync.native(tmpdir()),binding={sessionId:'target',messageId:'message'};
-  const route={sessionId:'target',workspace};
   const event=(type,data)=>({type,data});
   const marker=event('user/message',{id:'message',source:{kind:'dsh-mcp-events'}});
   const events=[event('turn/start',{turn:1}),marker,event('turn/start',{turn:4}),event('user/message',{id:'message',source:{kind:'other'}}),
@@ -57,7 +56,7 @@ test('receipt navigation observes only the authorized native Session and dispose
     assert.equal(id,'target');assert.equal(options.projectionMode,'none');
     return {events,header:{id,cwd:workspace,origin},inheritedEventCount:2,[Symbol.dispose](){releases++;}};
   }};},get agents(){assert.fail('navigation activated an Agent');}};
-  const read=()=>findReceiptTurn(ctx,binding,route,realpathSync.native,new AbortController().signal);
+  const read=()=>findReceiptTurn(ctx,{...binding,workspace},realpathSync.native,new AbortController().signal);
   assert.deepEqual(await read(),{...binding,turn:7,messageTime:1720000000000,nativeSeq:53});
   events.pop();
   assert.deepEqual(await read(),binding);

@@ -40,7 +40,7 @@ test('disposing a paused backlog preserves attempts, held unknowns, membership, 
   const unknown=before.filter(row=>row.task==='unknown');
   assert.equal(unknown.length,2);
   for (const row of unknown) {
-    assert.deepEqual({...f.db.receiptTarget('build',row.seq)},{sessionId:'native-session',messageId:unknown[0].message_id});
+    assert.deepEqual({...f.db.receiptTarget('build',row.seq)},{sessionId:'native-session',workspace:null,messageId:unknown[0].message_id});
     assert.equal(f.db.receiptTarget('other',row.seq),undefined);
   }
   for (const row of before.filter(row=>!row.task)) assert.equal(f.db.receiptTarget('build',row.seq),undefined);

@@ -15,10 +15,10 @@ function locate(events,start,messageId) {
   }
 }
 
-export async function findReceiptTurn(ctx,binding,route,physicalDirectory,signal) {
-  const {sessionId,messageId}=binding;
+export async function findReceiptTurn(ctx,binding,physicalDirectory,signal) {
+  const {sessionId,messageId,workspace}=binding;
   const archived=()=>ctx.get('workspaceRegistry')?.archivedSessionIds?.includes(sessionId);
-  if (sessionId!==route.sessionId || archived()) return null;
+  if (!workspace || archived()) return null;
   const query=ctx.get('sessionQuery');
   let observation;
   try {
@@ -29,7 +29,7 @@ export async function findReceiptTurn(ctx,binding,route,physicalDirectory,signal
     const session=observation??ctx.agents?.get(sessionId)?.session;
     const header=session?.header;
     if (!header || (header.id??session.id)!==sessionId || header.origin==='subagent' || archived() ||
-        !header.cwd || physicalDirectory(header.cwd)!==route.workspace) return null;
+        !header.cwd || physicalDirectory(header.cwd)!==workspace) return null;
     const events=observation?observation.events:session.snapshotEvents();
     const match=locate(events,session.inheritedEventCount??0,messageId);
     return {sessionId,messageId,...match};

@@ -19,11 +19,13 @@ export function eventHistory(db) {
   const query=db.prepare(select);
   const older=db.prepare('SELECT 1 FROM events WHERE subscription=? AND seq<? LIMIT 1');
   // A batch member points to the one native handoff reserved by its leader.
-  const owner=db.prepare(`SELECT json_extract(r.config,'$.sessionId') AS sessionId, h.message_id AS messageId
+  const owner=db.prepare(`SELECT coalesce(p.session_id,json_extract(r.config,'$.sessionId')) AS sessionId,
+    coalesce(p.workspace,json_extract(r.config,'$.workspace')) AS workspace, h.message_id AS messageId
     FROM events e JOIN subscriptions r ON r.id=e.subscription
     LEFT JOIN scheduled s ON s.seq=e.seq
     JOIN events h ON h.seq=coalesce(s.leader,e.seq) AND h.subscription=e.subscription
     JOIN tasks t ON t.message_id=h.message_id
+    LEFT JOIN prior_task_targets p ON p.message_id=t.message_id
     WHERE e.subscription=? AND e.seq=? AND h.attempts>0`);
   return {
     receiptTarget(id,seq) {

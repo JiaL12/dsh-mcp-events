@@ -16,9 +16,13 @@ const presetInfo = {
   'monitor.alert': ['Server alerts', '服务器告警', 'An MCP server advertising monitor.alert. The local CPU monitoring demo provides this schema.', '需要声明 monitor.alert 的 MCP 服务，可使用内置 CPU 监控示例。'],
   'research.experiment.completed': ['Experiment results', '科研实验完成', 'An MCP server advertising experiment results. The included regression demo provides this schema.', '需要声明实验结果的 MCP 服务，可使用内置回归实验示例。'],
 };
+// The Bridge qualifies provider events with the configured source ID.
+// Keep the legacy wire name for servers already using the unqualified form.
+presetInfo['resend.email.received']=presetInfo['email.received'];
 function presetRoute(event) {
   if(event==='github.issues')return {event,arguments:{repository:'',actions:['opened']},issue:{repository:''},instruction:'Read the referenced issue and prepare a diagnostic summary. Do not post a reply.'};
-  return structuredClone(scenarioPresets.find(p=>p.event===event));
+  const template=event==='resend.email.received'?'email.received':event;
+  return {...structuredClone(scenarioPresets.find(p=>p.event===template)),event};
 }
 
 function jsonObject(text,t) {
@@ -67,7 +71,7 @@ function ProjectionEditor({projection,schema,update,t}) {
     }},t('addCondition')));
 }
 
-function RouteEditor({source,copy,connections,api,t,commit,close,busy}) {
+function RouteEditor({source,copy,connections,api,t,commit,close,busy,row,pause}) {
   const fixed=Boolean(source&&!copy);
   const [draft,setDraft]=useState(()=>routeDraft(source,connections[0]?.id??'',copy));
   const [catalog,setCatalog]=useState(null),[catalogError,showCatalogError]=useState(''),[epoch,reload]=useState(0);
@@ -75,11 +79,19 @@ function RouteEditor({source,copy,connections,api,t,commit,close,busy}) {
   const [argsText,setArgs]=useState(()=>JSON.stringify(draft.arguments??{},null,2));
   const [sample,setSample]=useState(''),[sampleMode,setSampleMode]=useState('data'),[preview,setPreview]=useState('');
   const [error,setError]=useState(''),[preset,setPreset]=useState('');
+  const [suffix]=useState(()=>crypto.randomUUID().slice(-12));
+  const generatedId=(draft.event||'events').replace(/[^a-zA-Z0-9._-]+/g,'-').slice(0,80)+'-'+suffix;
+  const workspaceList=React.useId();
   const patch=fields=>{setDraft(old=>({...old,...fields}));setPreview('');setError('');};
   useEffect(()=>{
     const controller=new AbortController();
     const {signal}=controller;
     setCatalog(null);showCatalogError('');setPreview('');setError('');
+    function displayCatalog(list){
+      setCatalog(list);
+      if(!fixed&&list.length===1&&!list[0].unsupported)
+        setDraft(old=>old.event?old:{...old,event:list[0].name});
+    }
     async function discover() {
       if(draft.connection&&api.watchCatalog) {
         let previous;
@@ -87,21 +99,35 @@ function RouteEditor({source,copy,connections,api,t,commit,close,busy}) {
           if(signal.aborted)return;
           const signature=JSON.stringify(catalog);
           if(previous!==undefined && signature!==previous){setPreview('');setError(t('catalogChanged'));}
-          previous=signature;setCatalog(catalog);
+          previous=signature;displayCatalog(catalog);
         }
       }else{
         const catalog=draft.connection?await api.describe(draft.connection):source?.endpoint?await api.describeRoute(source.id):[];
-        if(!signal.aborted)setCatalog(catalog);
+        if(!signal.aborted)displayCatalog(catalog);
       }
     }
     discover().catch(error=>{if(!signal.aborted){setCatalog(null);setPreview('');showCatalogError(error.message);}});
     return ()=>controller.abort();
   },[draft.connection,source,epoch,api]);
-  useEffect(()=>{let active=true;api.targets().then(v=>{if(active)setTargets(v);},e=>{if(active)showTargetError(e.message);});return()=>{active=false;};},[api]);
+  useEffect(()=>{
+    if(!draft.wake)return;
+    let active=true;showTargetError('');
+    api.targets().then(v=>{if(active)setTargets(v);},e=>{if(active)showTargetError(e.message);});
+    return()=>{active=false;};
+  },[api,draft.wake]);
   const descriptor=catalog?.find(e=>e.name===draft.event);
   const validSchema=descriptor&&!descriptor.unsupported;
+  const session=targets.sessions.find(s=>s.id===draft.sessionId);
+  const sameDirectory=(a,b)=>/^[A-Za-z]:[\\/]/.test(a)&&/^[A-Za-z]:[\\/]/.test(b)
+    ? a.replaceAll('/','\\').replace(/\\+$/,'').toLowerCase()===b.replaceAll('/','\\').replace(/\\+$/,'').toLowerCase()
+    : a===b;
+  const conflict=session?.workspace&&draft.workspace&&!sameDirectory(draft.workspace,session.workspace);
+  const moving=fixed&&['sessionId','workspace','sandboxMode'].some(k=>draft[k]!==source[k]);
+  const pending=moving&&row?.queue?.pending>0;
+  const signature=JSON.stringify([draft.sessionId,draft.workspace,draft.sandboxMode,row?.queue?.pending]);
+  const [approved,approve]=useState('');
+  const needsPause=fixed&&row?.status!=='cancelled';
   const input=(key,label,props={})=>h('label',{key},t(label),h('input',{...props,value:draft[key]??'',onChange:e=>patch({[key]:e.target.value})}));
-  const check=(key,label)=>h('label',{className:'check'},h('input',{type:'checkbox',checked:!!draft[key],onChange:e=>patch({[key]:e.target.checked})}),t(label));
   const action=(key,fn,disabled=false)=>h('button',{type:'button',disabled:disabled||busy,onClick:fn},t(key));
   function selectEvent(event,usePreset=false) {
     const fields=usePreset?presetRoute(event):{event};
@@ -110,7 +136,13 @@ function RouteEditor({source,copy,connections,api,t,commit,close,busy}) {
   }
   function assemble() {
     if(!validSchema)throw Error(descriptor?.unsupported??t('noDescriptor'));
-    const route={...draft,arguments:jsonObject(argsText,t)};
+    const route={...draft,id:draft.id||generatedId,arguments:jsonObject(argsText,t)};
+    if(!route.wake){
+      for(const key of ['workspace','sessionId','sandboxMode','createSession','verify']){
+        if(fixed&&source.sessionId&&source[key]!==undefined)route[key]=source[key];
+        else delete route[key];
+      }
+    }
     if(!fixed&&route.issue)route.arguments={...route.arguments,repository:route.issue.repository,actions:['opened']};
     if(!matchesSchema(descriptor.inputSchema,route.arguments))throw Error(t('badArgs'));
     if(route.issue)issuePolicy(route.issue,route.arguments);
@@ -131,12 +163,14 @@ function RouteEditor({source,copy,connections,api,t,commit,close,busy}) {
   const schedule=draft.schedule??{};
   const scheduling=(key,value)=>patch({schedule:{...schedule,[key]:value}});
   const outputNames=draft.projection?Object.keys(draft.projection.fields):draft.issue?['repository','number','action']:[];
+  const missing=(draft.wake?[['sessionId','session'],['workspace','workspace'],['instruction','template']]:[]).filter(([k])=>!draft[k]?.trim());
   return h('fieldset',{className:'formBody',disabled:busy},
     h('div',{className:'heading'},h('h4',null,t(fixed?'edit':copy?'duplicate':'add')),action('cancel',close)),
     fixed?h('p',{className:'muted'},t('editHint')):null,
+    copy&&!draft.wake?h('p',{className:'muted'},t('copyWakeHint')):null,
     h('div',{className:'fields'},
       h('label',null,t('connection'),h('select',{disabled:fixed,value:draft.connection??'',onChange:e=>{selectEvent('');patch({connection:e.target.value});}},h('option',{value:''},source?.endpoint??t('select')),...connections.map(c=>h('option',{key:c.id},c.id)))),
-      input('id','id',{disabled:fixed,maxLength:128})),
+      fixed?input('id','id',{disabled:true}):null),
     catalogError?h('div',{role:'alert'},catalogError,' ',action('refresh',()=>reload(n=>n+1))):null,
     !draft.connection&&!source?.endpoint?h('p',null,t('noSource')):catalog===null&&!catalogError?h('p',{role:'status'},t('discovering')):null,
     catalog?.length===0&&draft.connection?h('p',null,t('noEvents')):null,
@@ -147,19 +181,28 @@ function RouteEditor({source,copy,connections,api,t,commit,close,busy}) {
     validSchema?h(React.Fragment,null,
       draft.event==='github.issues'?h('label',null,t('project'),h('input',{value:draft.issue?.repository??'',disabled:fixed,onChange:e=>patch({issue:{...draft.issue,repository:e.target.value}})})):null,
       !(draft.event==='github.issues'&&draft.issue)?h(SubscriptionArguments,{schema:descriptor.inputSchema,text:argsText,setText:v=>{setArgs(v);setPreview('');},disabled:fixed,t}):null,
+      draft.projection?.where?.length?h('small',null,t('activeFilters')+' · '+draft.projection.where.map(c=>c.path+' '+({eq:'=',gte:'≥',lte:'≤'}[c.op])+' '+String(c.value)).join(' · ')):null,
       h('details',{className:'editor'},h('summary',null,t('inputFields')),h('pre',null,JSON.stringify(descriptor.inputSchema,null,2))),
       h('details',{className:'editor'},h('summary',null,t('mapping')),
         h('label',{className:'check'},h('input',{type:'checkbox',checked:!!draft.projection,onChange:e=>patch({projection:e.target.checked?{fields:{},where:[]}:undefined})}),t('customMapping')),
         draft.projection?h(ProjectionEditor,{projection:draft.projection,schema:descriptor.payloadSchema,update:v=>patch({projection:v}),t}):null),
+      h('label',{className:'check'},h('input',{type:'checkbox',checked:!!draft.wake,onChange:e=>patch({wake:e.target.checked,sandboxMode:draft.sandboxMode??'read-only'})}),t('wake')),
+      !draft.wake?h('small',null,t('recordHint')):h(React.Fragment,null,
       h('h4',null,t('destination')),targetError?h('p',{role:'alert'},targetError):null,
-      h('div',{className:'fields'},
-        h('label',null,t('session'),h('input',{list:'mcp-event-sessions',disabled:fixed,value:draft.sessionId,onChange:e=>{
-          const id=e.target.value,target=targets.sessions.find(s=>s.id===id);patch({sessionId:id,...(target?.workspace?{workspace:target.workspace}:{})});}})),
-        h('datalist',{id:'mcp-event-sessions'},...targets.sessions.map(s=>h('option',{key:s.id,value:s.id},s.workspace))),
-        input('workspace','workspace',{list:'mcp-event-workspaces',disabled:fixed}),h('datalist',{id:'mcp-event-workspaces'},...targets.workspaces.map(w=>h('option',{key:w,value:w}))),
-        h('label',null,t('mode'),h('select',{value:draft.sandboxMode,disabled:fixed,onChange:e=>patch({sandboxMode:e.target.value})},...['read-only','workspace-write'].map(v=>h('option',{key:v},v))))),
-      check('wake','wake'),draft.wake?h('div',null,check('createSession','create'),h('label',null,t('template'),h('textarea',{rows:3,maxLength:2000,value:draft.instruction??'',onChange:e=>patch({instruction:e.target.value})}))):null,
+      h('label',{className:'check'},h('input',{type:'checkbox',checked:!!draft.createSession,onChange:e=>patch({
+        createSession:e.target.checked,sessionId:draft.sessionId||(e.target.checked?'events-'+suffix:'')})}),t('create')),
+      targets.sessions.length?h('label',null,t('chooseSession'),h('select',{value:session?.id??'',onChange:e=>{
+        const target=targets.sessions.find(s=>s.id===e.target.value);
+        patch({sessionId:target?.id??'',...(!draft.workspace&&target?{workspace:target.workspace}:{})});
+      }},h('option',{value:''},t('enterSession')),...targets.sessions.map(s=>h('option',{value:s.id,key:s.id},s.id+' · '+s.workspace)))):null,
+      h('div',{className:'fields'},input('sessionId','session'),
+        input('workspace','workspace',{list:workspaceList}),h('datalist',{id:workspaceList},...targets.workspaces.map(w=>h('option',{key:w,value:w}))),
+        h('label',null,t('mode'),h('select',{value:draft.sandboxMode,onChange:e=>patch({sandboxMode:e.target.value})},...['read-only','workspace-write'].map(v=>h('option',{key:v,value:v},t(v)))))),
+      conflict?h('div',{role:'alert'},t('sessionWorkspace')+' '+session.workspace,' ',action('useWorkspace',()=>patch({workspace:session.workspace}))):null,
+      h('label',null,t('template'),h('textarea',{rows:3,maxLength:2000,value:draft.instruction??'',onChange:e=>patch({instruction:e.target.value})}))),
+      draft.sessionId&&draft.wake&&!session&&!draft.createSession?h('small',null,t('missingSessionHint')):null,
       h('details',{className:'editor'},h('summary',null,t('advancedOptions')),
+        !fixed?input('id','id',{maxLength:128,placeholder:generatedId}):null,
         h('div',{className:'fields'},h('label',null,t('transport'),h('select',{value:draft.transport??'auto',onChange:e=>patch({transport:e.target.value})},...['auto',...descriptor.delivery].map(v=>h('option',{key:v},v)))),
           h('label',null,t('maxWakes'),h('input',{type:'number',min:1,max:100,step:1,value:draft.maxWakes??'',onChange:e=>patch({maxWakes:e.target.value===''?undefined:Number(e.target.value)})})),
           h('label',null,t('maxAge'),h('input',{type:'number',min:0,step:1,value:draft.maxAgeMs??'',onChange:e=>patch({maxAgeMs:e.target.value===''?undefined:Number(e.target.value)})})),
@@ -175,5 +218,9 @@ function RouteEditor({source,copy,connections,api,t,commit,close,busy}) {
         preview?h('pre',{role:'status'},preview):null,
         h(DryRun,{api,t,assemble,descriptor,sample,format:sampleMode,stamp:JSON.stringify([draft,descriptor,argsText,sample,sampleMode])})),
       error?h('p',{role:'alert'},error):null,
-      action('save',async()=>{try{await commit(assemble());}catch(e){setError(e.message);}},!draft.id||!draft.workspace||!draft.sessionId)):null);
+      draft.wake&&draft.verify?.file&&draft.sandboxMode==='read-only'?h('p',{role:'status'},t('readOnlyReport')):null,
+      needsPause?h('p',null,t('pauseToEdit'),' ',action('pauseHere',pause,['cancelling','resuming'].includes(row?.status))):null,
+      missing.length?h('p',null,t('missingFields')+' · '+missing.map(([,label])=>t(label)).join(' · ')):null,
+      pending?h('label',{className:'check'},h('input',{type:'checkbox',checked:approved===signature,onChange:e=>approve(e.target.checked?signature:'')}),t('movePending')+' ('+row.queue.pending+')'):null,
+      action('save',async()=>{try{await commit(assemble());}catch(e){setError(Object.hasOwn(words,e.message)?t(e.message):e.message);}},needsPause||(draft.wake&&!!conflict)||(pending&&approved!==signature)||missing.length>0)):null);
 }

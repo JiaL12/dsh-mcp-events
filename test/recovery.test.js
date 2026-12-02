@@ -42,6 +42,17 @@ function transport({failOnce=false}={}) {
 }
 async function until(check) {for(let i=0;i<320;i++){if(check())return;await sleep(25);}throw new Error('condition timeout');}
 
+test('record-only setup retains a polled event without a Session or workspace authorization',async t=>{
+  const cfg=config(),route=cfg.subscriptions[0],h=host(cfg);
+  delete route.sessionId;delete route.workspace;delete route.sandboxMode;
+  route.wake=false;
+  const ctl=start(h.ctx,cfg,transport());t.after(()=>ctl.dispose());
+  await until(()=>ctl.status().subscriptions[0].recent.some(e=>e.reason==='observe-only'));
+  assert.equal(h.sends.length,0);
+  assert.throws(()=>ctl.validateRoute({...route,wake:true}),/Session/);
+  assert.throws(()=>ctl.validateRoute({...route,createSession:true}),/Session/);
+});
+
 test('reconnect, authenticated polling and replay deliver only allowlisted Issue facts', async t=>{
   const c=config();const h=host(c);const server=transport({failOnce:true});
   const controller=start(h.ctx,c,server);t.after(()=>controller.dispose());

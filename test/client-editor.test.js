@@ -22,7 +22,7 @@ test('editing a subscription preserves the complete local authorization and nest
 });
 
 test('editable scenario presets give independent drafts with observe-only defaults',()=>{
-  for(const event of ['github.issues',...scenarios.map(r=>r.event)]){
+  for(const event of ['github.issues','resend.email.received',...scenarios.map(r=>r.event)]){
     const draft=editor.presetRoute(event);
     assert.equal(draft.event,event);assert.ok(draft.instruction);assert.ok(!draft.wake);assert.ok(!draft.connection);
     draft.arguments.changed=true;
