@@ -26,6 +26,13 @@ V0.3 was tested by requesting a real GitHub redelivery of the opened event for a
 
 ## Install on Windows
 
+If the Desktop CLI is already on your PATH and you have downloaded the candidate tarball, first initialize and quit Desktop as described below. Run the two commands from the download directory.
+
+```powershell
+dsh plugin --profile desktop add .\dsh-mcp-events-1.0.0-rc.1.tgz --ignore-scripts
+dsh plugin --profile desktop list dsh-mcp-events --depth 0
+```
+
 From the source directory, run the following in PowerShell. The script builds a local tarball, invokes the Desktop-bundled CLI and checks the installed package. It detects a running Desktop or the default application folder. For a custom installation set `DSH_DESKTOP_DIR` to the folder containing `DeepSeek Harness.exe`.
 
 ```powershell

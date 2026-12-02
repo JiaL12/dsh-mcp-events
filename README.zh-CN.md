@@ -26,6 +26,13 @@ V0.3 验收使用 GitHub 对真实测试 Issue 的重新投递。DeepSeek Flash 
 
 ## 安装
 
+如果 Desktop 的 CLI 已加入 PATH，下载候选安装包后，先按下文初始化并退出 Desktop，然后在下载目录执行以下两条命令。
+
+```powershell
+dsh plugin --profile desktop add .\dsh-mcp-events-1.0.0-rc.1.tgz --ignore-scripts
+dsh plugin --profile desktop list dsh-mcp-events --depth 0
+```
+
 从源码根目录打开 PowerShell。安装器会打包、调用 Desktop 自带的 CLI，然后检查已安装的插件包。默认寻找正在运行的 Desktop 或默认安装目录。若 DSH 装在其他盘，把环境变量 `DSH_DESKTOP_DIR` 指向含 `DeepSeek Harness.exe` 的目录。
 
 ```powershell
