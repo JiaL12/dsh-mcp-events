@@ -12,7 +12,7 @@ import {isAbsolute,join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {eventEndpoint, eventsClient, McpError, validEventName} from './mcp.js';
 import {checkStateLocation,openStore} from './state.js';
-import {simulateRoute,supportReport} from './debug.js';
+import {probeError,simulateRoute,supportReport} from './debug.js';
 import {nativeConnections} from './native-connections.js';
 import {findReceiptTurn} from './receipt-target.js';
 import {inspectSchema,projectionPolicy} from './projection.js';
@@ -443,21 +443,24 @@ export function start(ctx, config, options = {}) {
   function describeRoute(id) {return describeSource(active.get(id)?.route);}
   async function discover(id){return (await describe(id)).map(item=>item.name);
   }
+  const probes=new Map();
   async function testConnection(id) {
     if (!connections.has(id) || disposeTask) throw Error('Unknown or inactive connection');
     const start=performance.now();
+    // Only the most recently started probe owns this connection's report.
+    const probe={state:'testing'};
+    probes.set(id,probe);
     let catalog;
     try {catalog=await describe(id);}
     catch(error) {
-      if (error instanceof McpError) throw error;
-      const code=error?.cause?.code;
-      if (code==='ECONNREFUSED') throw new McpError('CONNECTION_REFUSED');
-      if (['ENOTFOUND','EAI_AGAIN'].includes(code)) throw new McpError('DNS_FAILURE');
-      if (typeof code==='string' && /(?:TLS|CERT|SELF_SIGNED)/.test(code)) throw new McpError('TLS_FAILURE');
-      throw new McpError(error?.name==='TimeoutError'?'TIMEOUT':'NETWORK_FAILURE');
+      const failure=probeError(error);
+      Object.assign(probe,{state:'failed',error:failure.code,elapsedMs:Math.round(performance.now()-start)});
+      throw failure;
     }
-    return {elapsedMs:Math.round(performance.now()-start),events:catalog.length,
+    const result={elapsedMs:Math.round(performance.now()-start),events:catalog.length,
       modes:[...new Set(catalog.flatMap(item=>item.delivery??[]))]};
+    Object.assign(probe,{state:'connected',...result});
+    return result;
   }
   function history(query) {
     if (disposeTask || !active.has(query?.id)) throw Error('Unknown or inactive subscription');
@@ -499,7 +502,7 @@ export function start(ctx, config, options = {}) {
   }
   return Object.freeze({status,cancel,resume,discover,describe,validateRoute,validateConnection,
     testConnection,watchCatalog,describeRoute,prepareRemoval,history,overview,dryRun,receiptTarget,
-    diagnostics:()=>supportReport(overview()),hostConnections:()=>nativeConnections(ctx),
+    diagnostics:()=>supportReport(overview(),[...connections.keys()].map(id=>probes.get(id))),hostConnections:()=>nativeConnections(ctx),
     pendingDisposition:id=>pausedStore(id).pendingDisposition(id),
     discardPending:request=>pausedStore(request.id).discardPending(request),
     targets:()=>nativeTargets(ctx,discoveryAbort.signal),dispose() {

@@ -70,5 +70,10 @@ test('real connection probes distinguish network refusal without echoing raw cau
     fetch:async()=>{throw new TypeError('private endpoint',{cause:{code:'ECONNREFUSED'}});}
   });
   t.after(()=>runtime.dispose());
+  assert.deepEqual(runtime.diagnostics().connections,[{state:'untested'}]);
   await assert.rejects(runtime.testConnection('a'),{message:'CONNECTION_REFUSED'});
+  const report=runtime.diagnostics();
+  assert.equal(report.connections[0].state,'failed');
+  assert.equal(report.connections[0].error,'CONNECTION_REFUSED');
+  assert.doesNotMatch(JSON.stringify(report),/example.invalid|private endpoint/);
 });

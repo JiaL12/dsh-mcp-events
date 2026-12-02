@@ -2,7 +2,7 @@ import manifest from '../package.json' with {type:'json'};
 import {bindPolicy,inspectSchema,matchesSchema} from './projection.js';
 import {selectedData,validOccurrence} from './event-data.js';
 import {selectTransport} from './delivery-mode.js';
-import {protocol} from './mcp.js';
+import {McpError,protocol} from './mcp.js';
 
 export function simulateRoute(route, preference, descriptor, request) {
   if (!descriptor || descriptor.name!==route.event || !Array.isArray(descriptor.delivery))
@@ -30,9 +30,19 @@ const phases=new Set(['cancelled','resuming','cancelling','discovering','polling
 const waits=new Set(['activation-retry-limit','session-unavailable','policy-denied','unknown-verification-contract',
   'session-busy','report-in-use','task-in-progress','cooldown','wake-limit','schedule-changed','activation-pending']);
 const modes=new Set(['poll','push','webhook']);
+export function probeError(error) {
+  if (error instanceof McpError) return error;
+  const code=error?.cause?.code;
+  if (code==='ECONNREFUSED') return new McpError('CONNECTION_REFUSED');
+  if (['ENOTFOUND','EAI_AGAIN'].includes(code)) return new McpError('DNS_FAILURE');
+  if (typeof code==='string' && /(?:TLS|CERT|SELF_SIGNED)/.test(code)) return new McpError('TLS_FAILURE');
+  return new McpError(error?.name==='TimeoutError'?'TIMEOUT':'NETWORK_FAILURE');
+}
+
 function errorCategory(code) {
   if (code==null) return null;
   if (['HTTP_401','HTTP_403','MISSING_OR_INVALID_BEARER',-32024].includes(code)) return 'authorization';
+  if (['CONNECTION_REFUSED','DNS_FAILURE','TLS_FAILURE','NETWORK_FAILURE'].includes(code)) return code;
   if (code==='QUEUE_CAPACITY') return 'capacity';
   if (code==='STORAGE_FULL') return 'storage-full';
   if (code==='TIMEOUT'||code==='HEARTBEAT_TIMEOUT') return 'timeout';
@@ -40,8 +50,14 @@ function errorCategory(code) {
   if (['EVENTS_NOT_ADVERTISED','TRANSPORT_UNAVAILABLE','INVALID_SIGNING_SECRET','EVENT_TERMINATED','EVENT_CATALOG_CHANGED'].includes(code)) return code;
   return 'other';
 }
-export function supportReport(rows) {
-  return {format:1,plugin:manifest.version,protocol,routes:rows.map(row=>({
+export function supportReport(rows,probes=[]) {
+  const connections=probes.map(probe=>{
+    if (!probe) return {state:'untested'};
+    if (probe.state==='testing') return {state:'testing'};
+    if (probe.state==='failed') return {state:'failed',error:errorCategory(probe.error),elapsedMs:probe.elapsedMs};
+    return {state:'connected',events:probe.events,modes:probe.modes.filter(mode=>modes.has(mode)),elapsedMs:probe.elapsedMs};
+  });
+  return {format:1,plugin:manifest.version,protocol,connections,routes:rows.map(row=>({
     phase:phases.has(row.status)?row.status:'other',
     mode:modes.has(row.transport)?row.transport:null,
     waiting:row.waiting ? (waits.has(row.waiting)?row.waiting:'other') : null,
