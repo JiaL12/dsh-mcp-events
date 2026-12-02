@@ -37,6 +37,15 @@ const words = {
   'not-configured':['No verifier','未配置验证'], 'not-run':['Not run','未执行'], none:['—','—']
 };
 Object.assign(words,{
+  CONNECTION_REFUSED:['Connection refused. Check service and port.','连接被拒绝，请检查服务和端口。'],DNS_FAILURE:['Could not resolve the hostname.','无法解析服务域名。'],TLS_FAILURE:['TLS check failed. Check certificate and hostname.','TLS 验证失败，请检查证书和域名。'],TIMEOUT:['Connection timed out. Check upstream availability.','连接超时，请检查上游可用性。'],NETWORK_FAILURE:['Network request failed. Check endpoint and network.','请求失败，请检查服务地址与网络。'],HTTP_401:['Authentication failed. Check the credential reference.','鉴权失败，请核对凭证引用。'],HTTP_403:['Access denied. Check upstream permissions.','访问被拒绝，请核对上游权限。'],STORAGE_FULL:['Queue storage full. Free space on its volume, then check acquisition.','队列磁盘已满，请释放空间后再检查接收状态。'],catalogChanged:['The upstream catalog changed. Review the current schema before saving.','上游目录已更新，请核对当前 Schema 后保存。'],
+
+  importNative:['Copy settings from native MCP','从原生 MCP 复制配置'],noHostConnections:['No native MCP HTTP connections available. You can enter an endpoint below.','没有可用的原生 MCP HTTP 连接，可在下方手动输入地址。'],
+  'host-stdio':['stdio','stdio'],'host-disabled':['Disabled','已禁用'],'host-endpoint':['Unsupported endpoint','地址不支持'],'host-headers':['Uses private headers','使用私有请求头'],'host-unavailable':['Unavailable','不可用'],
+  diagnostics:['Diagnostic report','诊断报告'],reportHelp:['Inspect the redacted report before saving JSON.','保存 JSON 前可查看脱敏后的内容。'],prepareReport:['Preview report','预览报告'],exportReport:['Save JSON','保存 JSON'],
+  manageBacklog:['Manage paused queue','处理已暂停的队列'],skipHelp:['Only events with no handoff attempt can be skipped. Their receipts stay in history.','仅可跳过从未尝试交接的事件，其回执保留在历史中。'],reviewPending:['Count eligible events','核对可跳过事件'],pendingCount:['Events','事件数'],batchCount:['Batches','批次数'],confirmSkip:['Confirm skip','确认跳过'],skipped:['Skipped','已跳过'],'operator-discarded':['Skipped by operator','操作者已跳过'],
+  locateTurn:['Locate execution','定位执行记录'],noReceiptTarget:['No bound execution receipt is available.','没有可定位的执行回执。'],openSession:['Open Session','打开会话'],noNativeSession:['This Session is archived or unavailable in the host.','宿主中的会话已归档或不可用。'],turnNumber:['Native turn','原生回合'],
+  dryRun:['Dry run sample','试运行样本'],checkConfig:['Check configuration','检查配置'],dryHelp:['Uses the discovered schema and current draft. No delivery, tool call or wake.','按已发现的 Schema 和当前草稿检查，不投递、不调用工具、不唤醒会话。'],
+  'decision-checked':['Configuration checked','已检查配置'],'decision-filtered':['Filtered by this configuration','此配置将拦截事件'],'decision-record-only':['Would record only','将仅记录事件'],'decision-eligible':['Eligible for a wake under this rule','符合此规则的唤醒条件'],
   maxWakes:['Wake budget (1–100, blank for unlimited)','唤醒次数上限（1–100，留空为不限）'],budgetHelp:['To admit queued work, pause this subscription, increase its finite wake budget, save and resume.','若需继续处理积压事件，请暂停订阅，调高有限唤醒次数上限，保存后恢复。'],usedBy:['Used by subscriptions','使用此连接的订阅'],clearFilters:['Clear filters','清除筛选'],reloadHistory:['Reload history','重新读取历史'],
   unknownHelp:['Check the destination Session for this delivery ID and verify any external action before starting another task.','请在目标会话中核对本次投递 ID 和已有工具操作，确认外部结果后再决定是否发起新任务。'],
   edit:['Edit','编辑'],duplicate:['Duplicate','复制'],drop:['Remove','移除'],duplicateId:['This ID is already in use.','此 ID 已被使用。'],
@@ -71,7 +80,7 @@ const css = `
 .mcp-events .signal{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--dsw-alias-label-tertiary,GrayText)}.mcp-events .signal.polling{background:var(--dsw-alias-brand-primary,Highlight)}
 .mcp-events .signal.blocked,.mcp-events .signal.backoff{background:var(--dsw-alias-label-secondary,GrayText)}
 .mcp-events button:hover:enabled{background:var(--dsw-alias-interactive-bg-hover,transparent)}.mcp-events :focus-visible{outline:2px solid var(--dsw-alias-brand-primary,Highlight);outline-offset:2px}
-.mcp-events .route{min-height:40px}.mcp-events td:first-child{font-variant-numeric:tabular-nums;white-space:nowrap}.mcp-events th{font-weight:500;color:var(--dsw-alias-label-secondary,inherit)}
+.mcp-events .route>div{min-width:0;max-width:100%;overflow-wrap:anywhere}.mcp-events button{max-width:100%}.mcp-events .actions input,.mcp-events .actions select{min-width:0;max-width:100%}.mcp-events pre{max-width:100%}.mcp-events .route{min-height:40px}.mcp-events td:first-child{font-variant-numeric:tabular-nums;white-space:nowrap}.mcp-events th{font-weight:500;color:var(--dsw-alias-label-secondary,inherit)}
 .mcp-events .fields{margin:12px 0}.mcp-events .fields input,.mcp-events .fields select{min-width:0}.mcp-events summary{padding:3px 0}.mcp-events .muted,.mcp-events small{opacity:.72}
 .mcp-events table{width:100%;border-collapse:collapse;font-size:.92em}.mcp-events th,.mcp-events td{text-align:left;padding:6px 5px;vertical-align:top;border-bottom:1px solid color-mix(in srgb,currentColor 13%,transparent)}
 .mcp-events .scroll{overflow:auto}.mcp-events .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,195px),1fr));gap:8px 12px}
@@ -85,14 +94,15 @@ const css = `
 
 return {name:'dsh-mcp-events-settings',inject:['slots','locale','remote'],async apply(ctx){
   ctx.effect(()=>ctx.locale.register('mcpEvents',{en:dict(0),zh:dict(1)}),'MCP Events locales');
+  const navigate=id=>openReceiptSession(ctx,id);
   const remote=ctx.get('remote');await remote.$mount({package:'dsh-mcp-events',descriptors});
   const mounted=ctx.get('remote.mcpEventsControl')??ctx.get('remote.dsh-mcp-events');
-  const api=mounted && Object.fromEntries(descriptors.map(({method})=>[method,async (...args)=>{
+  const api=mounted && Object.fromEntries(descriptors.map(({method})=>[method,method==='watchCatalog'?((id,signal)=>mounted.watchCatalog(id,signal)):async (...args)=>{
     const response=await mounted[method](...args);
     if (!response?.ok) throw Error(response?.error?.message??'Operator request failed');
     return response.value;
   }]));
   ctx.effect(()=>{const style=document.createElement('style');style.textContent=css;document.head.append(style);return()=>style.remove();},'MCP Events styles');
   ctx.slots.inject('plugins.row.config',function*(){yield ctx.slots.register({name:'plugins.row.config',key:'dsh-mcp-events#mcp-events',locale:'mcpEvents'},
-    props=>props.view==='summary'?props.t('summary'):h(Page,{...props,api}));});
+    props=>props.view==='summary'?props.t('summary'):h(Page,{...props,api,navigate}));});
 }};

@@ -1,4 +1,4 @@
-function EventHistory({id,api,t,epoch}) {
+function EventHistory({id,api,t,epoch,navigate}) {
   const [search,setSearch]=useState(''),[query,setQuery]=useState(''),[status,setStatus]=useState('all');
   const [retry,reload]=useState(0);
   const [pages,setPages]=useState([null]),[result,setResult]=useState(null),[error,fail]=useState('');
@@ -24,6 +24,7 @@ function EventHistory({id,api,t,epoch}) {
     ].filter(([,v])=>v!=null);
     return h('details',null,h('summary',null,row.issue_number?'#'+row.issue_number:row.key.slice(0,12)),
       h('dl',null,...fields.map(([key,value])=>h(React.Fragment,{key},h('dt',null,t(key)),h('dd',null,key==='reason'||key==='taskReason'?label(value):String(value))))),
+      row.attempts>0 || row.dispatch_ms!=null ? h(ReceiptLink,{id,seq:row.seq,api,t,navigate}):null,
       row.held?h('p',null,t('awaiting-idle')):null,
       row.task==='unknown'||row.reason==='handoff-unconfirmed'?h('p',{className:'diagnostic'},t('unknownHelp')):null,h('strong',null,t('persistedFields')),data==null?h('p',null,t('pruned')):h('pre',null,JSON.stringify(data,null,2)));
   }

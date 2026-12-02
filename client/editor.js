@@ -77,11 +77,25 @@ function RouteEditor({source,copy,connections,api,t,commit,close,busy}) {
   const [error,setError]=useState(''),[preset,setPreset]=useState('');
   const patch=fields=>{setDraft(old=>({...old,...fields}));setPreview('');setError('');};
   useEffect(()=>{
-    let active=true;setCatalog(null);showCatalogError('');
-    const request=draft.connection?api.describe(draft.connection):source?.endpoint?api.describeRoute(source.id):null;
-    if(request)request.then(v=>{if(active)setCatalog(v);},e=>{if(active)showCatalogError(e.message);});
-    else setCatalog([]);
-    return ()=>{active=false;};
+    const controller=new AbortController();
+    const {signal}=controller;
+    setCatalog(null);showCatalogError('');setPreview('');setError('');
+    async function discover() {
+      if(draft.connection&&api.watchCatalog) {
+        let previous;
+        for await(const catalog of api.watchCatalog(draft.connection,signal)){
+          if(signal.aborted)return;
+          const signature=JSON.stringify(catalog);
+          if(previous!==undefined && signature!==previous){setPreview('');setError(t('catalogChanged'));}
+          previous=signature;setCatalog(catalog);
+        }
+      }else{
+        const catalog=draft.connection?await api.describe(draft.connection):source?.endpoint?await api.describeRoute(source.id):[];
+        if(!signal.aborted)setCatalog(catalog);
+      }
+    }
+    discover().catch(error=>{if(!signal.aborted){setCatalog(null);setPreview('');showCatalogError(error.message);}});
+    return ()=>controller.abort();
   },[draft.connection,source,epoch,api]);
   useEffect(()=>{let active=true;api.targets().then(v=>{if(active)setTargets(v);},e=>{if(active)showTargetError(e.message);});return()=>{active=false;};},[api]);
   const descriptor=catalog?.find(e=>e.name===draft.event);
@@ -139,7 +153,8 @@ function RouteEditor({source,copy,connections,api,t,commit,close,busy}) {
         draft.projection?h(ProjectionEditor,{projection:draft.projection,schema:descriptor.payloadSchema,update:v=>patch({projection:v}),t}):null,
         h('label',null,t('sample'),h('textarea',{rows:3,maxLength:65536,value:sample,onChange:e=>{setSample(e.target.value);setPreview('');}})),
         h('div',{className:'actions'},h('select',{'aria-label':t('sampleFormat'),value:sampleMode,onChange:e=>{setSampleMode(e.target.value);setPreview('');}},h('option',{value:'data'},t('payload')),h('option',{value:'envelope'},t('envelope'))),action('preview',previewSample,!sample)),
-        preview?h('pre',{role:'status'},preview):null),
+        preview?h('pre',{role:'status'},preview):null,
+        h(DryRun,{api,t,assemble,descriptor,sample,format:sampleMode,stamp:JSON.stringify([draft,descriptor,argsText,sample,sampleMode])})),
       h('h4',null,t('destination')),targetError?h('p',{role:'alert'},targetError):null,
       h('div',{className:'fields'},
         h('label',null,t('session'),h('input',{list:'mcp-event-sessions',disabled:fixed,value:draft.sessionId,onChange:e=>{

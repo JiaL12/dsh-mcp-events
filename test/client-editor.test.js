@@ -42,3 +42,16 @@ test('packaged native client mounts using the host RPC descriptors and registers
     assert.ok(locales.en['upstream-'+event]);assert.ok(locales.zh['upstream-'+event]);
   }
 });
+
+test('receipt navigation uses the host inventory and keeps unavailable Sessions closed',()=>{
+  const {openReceiptSession}=runInNewContext(read('../client/operator.js')+'\n;({openReceiptSession})');
+  const opened=[],sessions={ids:['seen'],phase:'ready'},workspaces={archivedSessionIds:[],phase:'ready'};
+  const services={sessions:{list:{getSnapshot:()=>sessions}},workspaces:{list:{getSnapshot:()=>workspaces}},
+    uiWorkspace:{openSession:id=>opened.push(id)}};
+  const ctx={get:key=>services[key]};
+  assert.equal(openReceiptSession(ctx,'seen'),true);
+  assert.equal(openReceiptSession(ctx,'missing'),false);
+  workspaces.archivedSessionIds=['seen'];assert.equal(openReceiptSession(ctx,'seen'),false);
+  workspaces.archivedSessionIds=[];sessions.phase='pending';assert.equal(openReceiptSession(ctx,'seen'),false);
+  assert.deepEqual(opened,['seen']);
+});
