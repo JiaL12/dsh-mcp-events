@@ -397,11 +397,13 @@ export function start(ctx, config, options = {}) {
     const source = connections.get(id);
     if (!source || disposeTask) throw new Error('Unknown or inactive connection');
     const token = source.bearerRef ? async () => (await ctx.get('credentials')?.resolve(source.bearerRef))?.value ?? process.env[source.bearerRef] : undefined;
-    const catalog = await eventsClient(source.endpoint,{...options,token}).discover(discoveryAbort.signal);
+    const signal=AbortSignal.any([discoveryAbort.signal,AbortSignal.timeout(15000)]);
+    const catalog = await eventsClient(source.endpoint,{...options,token}).discover(signal);
     return [...catalog.values()].filter(item=>item.delivery.some(m=>['poll','push','webhook'].includes(m))).map(({name,delivery,inputSchema,payloadSchema})=>{
       let unsupported;
       try{inspectSchema(inputSchema);inspectSchema(payloadSchema);}catch(error){unsupported=error.message;}
-      return unsupported?{name,unsupported}:{name,delivery:delivery.filter(m=>['poll','push','webhook'].includes(m)),inputSchema,payloadSchema};
+      const modes=delivery.filter(m=>['poll','push','webhook'].includes(m));
+      return unsupported?{name,delivery:modes,unsupported}:{name,delivery:modes,inputSchema,payloadSchema};
     });
   }
   async function discover(id){return (await describe(id)).map(item=>item.name);

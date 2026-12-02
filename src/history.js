@@ -17,6 +17,7 @@ function matches(row,status,search) {
 
 export function eventHistory(db) {
   const query=db.prepare(select);
+  const older=db.prepare('SELECT 1 FROM events WHERE subscription=? AND seq<? LIMIT 1');
   return {
     history(id,limit=40) {return query.all(id,Number.MAX_SAFE_INTEGER,limit).reverse();},
     async historyPage({id,before=Number.MAX_SAFE_INTEGER,limit=25,status='all',search=''},signal) {
@@ -25,7 +26,7 @@ export function eventHistory(db) {
       search=search.toLowerCase().trim();
       const rows=[];
       // Bound each synchronous SQLite call even when looking for a rare status in a long history.
-      for (;;) {
+      for (let examined=0;examined<1024;examined+=64) {
         signal?.throwIfAborted();
         const chunk=query.all(id,before,64);
         for (const row of chunk) {
@@ -37,6 +38,9 @@ export function eventHistory(db) {
         before=chunk.at(-1).seq;
         await yieldToHost();
       }
+      signal?.throwIfAborted();
+      const partial=Boolean(older.get(id,before));
+      return {rows,nextBefore:partial?before:null,partial};
     },
   };
 }

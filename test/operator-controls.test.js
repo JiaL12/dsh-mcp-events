@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync,mkdirSync} from 'node:fs';
+import {mkdtempSync} from 'node:fs';
+import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
@@ -26,6 +27,10 @@ test('history pages use stable sequence cursors and search only the selected rou
   assert.equal((await db.historyPage({id:'a',search:'%_'})).rows.length,0);
   await assert.rejects(db.historyPage({id:'a',limit:101}),/invalid-history-query/);
   await assert.rejects(db.historyPage({id:'a',status:'unrecognized'}),/invalid-history-query/);
+  db.accept('a','d','e',Array.from({length:1024},(_,i)=>({key:'sparse'+i,rejection:'filtered'})));
+  const sparse=await db.historyPage({id:'a',search:'"Match"'});
+  assert.deepEqual(sparse.rows,[]);assert(sparse.partial);
+  assert.equal((await db.historyPage({id:'a',before:sparse.nextBefore,search:'"Match"'})).rows[0].key,'new');
 });
 
 test('target picker reads visible native headers and workspace registry without activating Sessions',async ()=>{
@@ -37,22 +42,29 @@ test('target picker reads visible native headers and workspace registry without 
   for (const ctx of [cold,loaded]) assert.deepEqual(await nativeTargets(ctx,signal),{sessions:[{id:'ok',workspace:'/one'}],workspaces:['/workspace','/one']});
 });
 
-test('connection test performs authenticated MCP discovery only on a configured endpoint',async t=>{
-  const folder=fresh(), workspace=join(folder,'work');mkdirSync(workspace);
-  const cfg={statePath:join(folder,'db'),subscriptions:[],connections:[{id:'test',endpoint:'http://127.0.0.1:9000/mcp',bearerRef:'TEST_TOKEN'}]};
+test('connection test performs real authenticated MCP discovery only on a configured endpoint',async t=>{
   const calls=[];
-  const controller=start({get:()=>({resolve:()=>({value:'fixture-token'})})},cfg,{fetch:async(url,init)=>{
-    assert.equal(url,cfg.connections[0].endpoint);assert.equal(init.headers.authorization,'Bearer fixture-token');
-    const {method,id}=JSON.parse(init.body);calls.push(method);
+  let allow=true;
+  const server=createServer(async(req,res)=>{
+    if (!allow || req.headers.authorization!=='Bearer fixture-token') {res.writeHead(401);res.end();return;}
+    let body='';for await (const chunk of req) body+=chunk;
+    const {method,id}=JSON.parse(body);calls.push(method);
     const schema={type:'object'};
     const result=method==='server/discover'?{capabilities:{extensions:{[extension]:{}}}}:
       {resultType:'complete',events:[{name:'example',delivery:['push','poll'],inputSchema:schema,payloadSchema:schema}]};
-    return Response.json({id,jsonrpc:'2.0',result});
-  }});
+    res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({id,jsonrpc:'2.0',result}));
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>new Promise(resolve=>server.close(resolve)));
+  const endpoint='http://127.0.0.1:'+server.address().port+'/mcp';
+  const cfg={statePath:join(fresh(),'db'),subscriptions:[],connections:[{id:'test',endpoint,bearerRef:'TEST_TOKEN'}]};
+  const controller=start({get:()=>({resolve:()=>({value:'fixture-token'})})},cfg);
   t.after(()=>controller.dispose());
   await assert.rejects(controller.testConnection('unconfigured'),/Unknown/);
   const checked=await controller.testConnection('test');
   assert.equal(checked.events,1);assert.deepEqual(checked.modes,['push','poll']);assert(checked.elapsedMs>=0);
   assert.deepEqual(calls,['server/discover','events/list']);assert.deepEqual(controller.overview(),[]);
+  allow=false;
+  await assert.rejects(controller.testConnection('test'),/HTTP_401/);
   assert.throws(()=>controller.history({id:'missing'}),/Unknown/);
 });
