@@ -93,6 +93,11 @@ export function openStore(file, workspaces = []) {
   const insert = statement("INSERT INTO events(subscription,key,data,received_at,message_id,state) VALUES(?,?,?,?,?,?) ON CONFLICT(subscription,key) DO NOTHING");
   const schedule=scheduler(db);
   const policies=new Map();
+  function hasWork(id) {
+    const open=statement("SELECT 1 FROM events WHERE subscription=? AND state IN ('pending','dispatching') LIMIT 1");
+    const held=statement('SELECT 1 FROM tasks t INDEXED BY tasks_held CROSS JOIN events e USING(message_id) WHERE e.subscription=? AND t.held=1 LIMIT 1');
+    return Boolean(open.get(id) || held.get(id));
+  }
   function authorization(route) {
     const config=JSON.stringify(canonical(route));
     const row=lookup.get(route.id);
@@ -104,9 +109,7 @@ export function openStore(file, workspaces = []) {
       if (JSON.stringify(previous[field])!==JSON.stringify(canonical(route[field])))
         throw Error('Subscription identity changed; use a new id to authorize a different stream or target');
     }
-    const open=statement("SELECT 1 FROM events WHERE subscription=? AND state IN ('pending','dispatching') LIMIT 1");
-    const held=statement('SELECT 1 FROM tasks t INDEXED BY tasks_held CROSS JOIN events e USING(message_id) WHERE e.subscription=? AND t.held=1 LIMIT 1');
-    if (row.enabled || open.get(route.id) || held.get(route.id))
+    if (row.enabled || hasWork(route.id))
       throw Error('Subscription policy changed; finish queued work and pause before editing');
     return {config,row};
   }
@@ -124,6 +127,7 @@ export function openStore(file, workspaces = []) {
     }
   }
   return {
+    hasWork,
     check(route) {
       checkStateLocation(file,[route.workspace]);
       authorization(route);

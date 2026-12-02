@@ -392,9 +392,15 @@ export function start(ctx, config, options = {}) {
     spawnWorker(state);
     return true;
   }
+  async function prepareRemoval(id) {
+    const state=active.get(id);
+    if (!state || disposeTask) throw Error('Unknown or inactive subscription');
+    if (store.hasWork(id)) throw Error('Finish pending and held tasks before removing this subscription');
+    if (!await cancel(id)) throw Error('Subscription changed; refresh before removing it');
+    return true;
+  }
 
-  async function describe(id) {
-    const source = connections.get(id);
+  async function describeSource(source) {
     if (!source || disposeTask) throw new Error('Unknown or inactive connection');
     const token = source.bearerRef ? async () => (await ctx.get('credentials')?.resolve(source.bearerRef))?.value ?? process.env[source.bearerRef] : undefined;
     const signal=AbortSignal.any([discoveryAbort.signal,AbortSignal.timeout(15000)]);
@@ -406,6 +412,8 @@ export function start(ctx, config, options = {}) {
       return unsupported?{name,delivery:modes,unsupported}:{name,delivery:modes,inputSchema,payloadSchema};
     });
   }
+  function describe(id) {return describeSource(connections.get(id));}
+  function describeRoute(id) {return describeSource(active.get(id)?.route);}
   async function discover(id){return (await describe(id)).map(item=>item.name);
   }
   async function testConnection(id) {
@@ -429,7 +437,7 @@ export function start(ctx, config, options = {}) {
     return true;
   }
   return Object.freeze({status,cancel,resume,discover,describe,validateRoute,validateConnection,
-    testConnection,history,overview,targets:()=>nativeTargets(ctx,discoveryAbort.signal),dispose() {
+    testConnection,describeRoute,prepareRemoval,history,overview,targets:()=>nativeTargets(ctx,discoveryAbort.signal),dispose() {
     return disposeTask ??= (async () => {
       stopMaintenance?.();
       discoveryAbort.abort();

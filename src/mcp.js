@@ -1,5 +1,6 @@
 import manifest from '../package.json' with {type:'json'};
 import {readStream} from './stream.js';
+import {validOccurrence} from './event-data.js';
 export const protocol = '2026-07-28';
 export const extension = 'io.modelcontextprotocol/events';
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -117,7 +118,7 @@ function parseReply(text, type, id) {
 }
 
 export function validateOccurrence(event,name){
-  if (!record(event) || event.name !== name || typeof event.eventId !== 'string' || event.eventId.length === 0 || event.eventId.length > 1024 || typeof event.timestamp !== 'string' || event.timestamp.length > 64 || !Number.isFinite(Date.parse(event.timestamp)) || !record(event.data)) {
+  if (!validOccurrence(event,name)) {
     throw new McpError('INVALID_EVENT_OCCURRENCE');
   }
 }

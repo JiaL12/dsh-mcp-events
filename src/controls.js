@@ -13,8 +13,10 @@ class Controls {
   validateRoute(route) {return this.service.validateRoute(route);}
   validateConnection(connection) {return this.service.validateConnection(connection);}
   pause(id) {return this.service.cancel(id);}
+  prepareRemoval(id) {return this.service.prepareRemoval(id);}
   resume(id) {return this.service.resume(id);}
   describe(id) {return this.service.describe(id);}
+  describeRoute(id) {return this.service.describeRoute(id);}
   discover(id) {return this.service.discover(id);}
 }
 
