@@ -503,7 +503,7 @@ function Connections({connections,routes,api,t,save,busy,ready,revision}) {
     const report=reports[connection.id];
     if(!report||report.binding!==signature(connection))return null;
     const v=report.value;
-    return h('small',{role:report.error?'alert':'status'},(report.error&&(Object.hasOwn(words,report.error)?t(report.error):report.error))??(t('connected')+' · '+v.events+' '+t('eventTypes')+' · '+v.modes.join(', ')+' · '+v.elapsedMs+' ms'),' · ',report.at);
+    return h('small',{role:report.error?'alert':'status'},(report.error&&(Object.hasOwn(words,report.error)?t(report.error):report.error))??(t('connected')+' · '+v.events+' '+t(v.events===1?'oneEvent':'eventTypes')+' · '+v.modes.join(', ')+' · '+v.elapsedMs+' ms'),' · ',report.at);
   }
   async function persist(){
     try {
@@ -666,7 +666,7 @@ Object.assign(words,{
   edit:['Edit','编辑'],duplicate:['Duplicate','复制'],drop:['Remove','移除'],duplicateId:['This ID is already in use.','此 ID 已被使用。'],
   editHint:['Pause and drain the subscription before changing task rules. Duplicate it for a different source or destination.','修改任务规则前请先暂停并完成队列中的任务。更换来源或目标时请复制订阅。'],
   connectionInUse:['Subscriptions use this connection. Create another connection to change the source.','有订阅正在使用此连接。更换来源时请新建连接。'],
-  addConnection:['Add connection','添加连接'],testConnection:['Test connection','测试连接'],eventTypes:['events','个事件类型'],
+  addConnection:['Add connection','添加连接'],testConnection:['Test connection','测试连接'],oneEvent:['event','个事件类型'],eventTypes:['events','个事件类型'],
   destination:['Destination','投递目标'],persistedFields:['Stored projection','已存储的投影'],expectedObject:['Enter a JSON object.','请输入 JSON 对象。'],
   inputFields:['Subscription parameter schema','订阅参数结构'],comparison:['Operator','比较方式'],value:['Value','比较值'],conditions:['Match all conditions','同时满足以下条件'],addCondition:['Add condition','添加条件'],
   sampleFormat:['Sample format','样本格式'],sampleLimit:['The sample exceeds 64 KiB.','样本超过 64 KiB。'],payload:['Event data','事件数据'],envelope:['MCP occurrence','MCP 事件信封'],
