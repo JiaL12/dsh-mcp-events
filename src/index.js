@@ -11,7 +11,10 @@ import {nativeTargets} from './targets.js';
 import {isAbsolute,join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {eventEndpoint, eventsClient, McpError, validEventName} from './mcp.js';
-import {openStore} from './state.js';
+import {checkStateLocation,openStore} from './state.js';
+import {simulateRoute,supportReport} from './debug.js';
+import {nativeConnections} from './native-connections.js';
+import {findReceiptTurn} from './receipt-target.js';
 import {inspectSchema,projectionPolicy} from './projection.js';
 import {issuePolicy} from './issue.js';
 
@@ -21,7 +24,12 @@ const serviceName = 'dshMcpEvents';
 const safeId = /^[a-zA-Z0-9._-]{1,128}$/;
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const validId = value => typeof value === 'string' && safeId.test(value);
-const errorCode = error => error instanceof McpError ? error.code : error?.name === 'TimeoutError' ? 'TIMEOUT' : error?.message === 'QUEUE_CAPACITY' ? 'QUEUE_CAPACITY' : 'LOCAL_OR_TRANSPORT_ERROR';
+function errorCode(error) {
+  if (error instanceof McpError) return error.code;
+  if (error?.code==='ERR_SQLITE_ERROR' && (error.errcode & 255)===13) return 'STORAGE_FULL';
+  if (error?.name==='TimeoutError') return 'TIMEOUT';
+  return error?.message==='QUEUE_CAPACITY'?'QUEUE_CAPACITY':'LOCAL_OR_TRANSPORT_ERROR';
+}
 
 const localDrive=path=>/^[a-z]:[\\/]/i.test(path) && !path.slice(2).includes(':');
 function localDirectory(value) {
@@ -404,11 +412,12 @@ export function start(ctx, config, options = {}) {
     return true;
   }
 
-  async function describeSource(source) {
-    if (!source || disposeTask) throw new Error('Unknown or inactive connection');
-    const token = source.bearerRef ? async () => (await ctx.get('credentials')?.resolve(source.bearerRef))?.value ?? process.env[source.bearerRef] : undefined;
-    const signal=AbortSignal.any([discoveryAbort.signal,AbortSignal.timeout(15000)]);
-    const catalog = await eventsClient(source.endpoint,{...options,token}).discover(signal);
+  function catalogClient(source) {
+    if (!source || disposeTask) throw Error('Unknown or inactive connection');
+    const token=source.bearerRef ? async ()=>(await ctx.get('credentials')?.resolve(source.bearerRef))?.value ?? process.env[source.bearerRef] : undefined;
+    return eventsClient(source.endpoint,{...options,token});
+  }
+  function publicCatalog(catalog) {
     return [...catalog.values()].filter(item=>item.delivery.some(m=>['poll','push','webhook'].includes(m))).map(({name,delivery,inputSchema,payloadSchema})=>{
       let unsupported;
       try{inspectSchema(inputSchema);inspectSchema(payloadSchema);}catch(error){unsupported=error.message;}
@@ -416,13 +425,37 @@ export function start(ctx, config, options = {}) {
       return unsupported?{name,delivery:modes,unsupported}:{name,delivery:modes,inputSchema,payloadSchema};
     });
   }
+  async function describeSource(source) {
+    const signal=AbortSignal.any([discoveryAbort.signal,AbortSignal.timeout(15000)]);
+    return publicCatalog(await catalogClient(source).discover(signal));
+  }
+  let catalogWatches=0;
+  async function* watchCatalog(id,signal) {
+    if (catalogWatches>=4) throw Error('Too many open catalog views');
+    const client=catalogClient(connections.get(id));
+    const active=signal?AbortSignal.any([signal,discoveryAbort.signal]):discoveryAbort.signal;
+    catalogWatches++;
+    try {
+      for await (const catalog of client.watchCatalog(active)) yield publicCatalog(catalog);
+    } finally {catalogWatches--;}
+  }
   function describe(id) {return describeSource(connections.get(id));}
   function describeRoute(id) {return describeSource(active.get(id)?.route);}
   async function discover(id){return (await describe(id)).map(item=>item.name);
   }
   async function testConnection(id) {
+    if (!connections.has(id) || disposeTask) throw Error('Unknown or inactive connection');
     const start=performance.now();
-    const catalog=await describe(id);
+    let catalog;
+    try {catalog=await describe(id);}
+    catch(error) {
+      if (error instanceof McpError) throw error;
+      const code=error?.cause?.code;
+      if (code==='ECONNREFUSED') throw new McpError('CONNECTION_REFUSED');
+      if (['ENOTFOUND','EAI_AGAIN'].includes(code)) throw new McpError('DNS_FAILURE');
+      if (typeof code==='string' && /(?:TLS|CERT|SELF_SIGNED)/.test(code)) throw new McpError('TLS_FAILURE');
+      throw new McpError(error?.name==='TimeoutError'?'TIMEOUT':'NETWORK_FAILURE');
+    }
     return {elapsedMs:Math.round(performance.now()-start),events:catalog.length,
       modes:[...new Set(catalog.flatMap(item=>item.delivery??[]))]};
   }
@@ -433,15 +466,43 @@ export function start(ctx, config, options = {}) {
   function overview() {
     return status(false).subscriptions.map(({cursor,...row})=>({...row,checkpoint:Boolean(cursor)}));
   }
+  function draftRoutes(route) {
+    return validatedRoutes({subscriptions:[...config.subscriptions.filter(r=>r.id!==route.id),route]},connections);
+  }
+  function dryRun(request) {
+    if (disposeTask) throw Error('Plugin stopped');
+    const all=draftRoutes(request.route);
+    checkStateLocation(file,all.map(route=>route.workspace));
+    return simulateRoute(all.at(-1),{transport:request.route.transport??'auto',webhook:request.route.webhook},
+      request.descriptor,request);
+  }
+  function pausedStore(id) {
+    if (disposeTask || !['cancelled','blocked'].includes(active.get(id)?.status) || store.subscription(id)?.enabled)
+      throw Error('Pause the subscription before reviewing or discarding pending work');
+    return store;
+  }
+  async function receiptTarget({id,seq}) {
+    if(disposeTask || !active.has(id) || !Number.isSafeInteger(seq) || seq<=0) return null;
+    const binding=store.receiptTarget(id,seq);
+    if(!binding) return null;
+    return findReceiptTurn(ctx,binding,active.get(id).route,localDirectory,discoveryAbort.signal);
+  }
   function validateRoute(route) {
-    const all=validatedRoutes({subscriptions:[...config.subscriptions.filter(r=>r.id!==route.id),route]},connections);
+    const all=draftRoutes(route);
     const last=all.at(-1);
-    const candidate=store??openStore(config.statePath??defaultState,all.map(r=>r.workspace));
+    if (!store && !existsSync(file)) {
+      checkStateLocation(file,all.map(r=>r.workspace));return true;
+    }
+    const candidate=store??openStore(file,all.map(r=>r.workspace));
     try {candidate.check(last); } finally {if(!store)candidate.close();}
     return true;
   }
   return Object.freeze({status,cancel,resume,discover,describe,validateRoute,validateConnection,
-    testConnection,describeRoute,prepareRemoval,history,overview,targets:()=>nativeTargets(ctx,discoveryAbort.signal),dispose() {
+    testConnection,watchCatalog,describeRoute,prepareRemoval,history,overview,dryRun,receiptTarget,
+    diagnostics:()=>supportReport(overview()),hostConnections:()=>nativeConnections(ctx),
+    pendingDisposition:id=>pausedStore(id).pendingDisposition(id),
+    discardPending:request=>pausedStore(request.id).discardPending(request),
+    targets:()=>nativeTargets(ctx,discoveryAbort.signal),dispose() {
     return disposeTask ??= (async () => {
       stopMaintenance?.();
       discoveryAbort.abort();

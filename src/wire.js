@@ -4,9 +4,21 @@ const identifier = codec('Identifier',value=>{
   if (typeof value !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(value)) throw Error('Invalid identifier');
   return value;
 });
-export const descriptors = ['snapshot','pause','resume','discover','describe','validateRoute','validateConnection','history','targets','prepareRemoval','describeRoute','testConnection','overview'].map(method=>({
+const noArgument = ['snapshot','overview','targets','hostConnections','diagnostics'];
+function boundedObject(name,limit) {
+  return codec(name,value=>{
+    if (!value || typeof value!=='object' || Array.isArray(value) || JSON.stringify(value).length>limit)
+      throw Error('Invalid or oversized request');
+    return value;
+  });
+}
+const draft = boundedObject('Draft',16000);
+const simulation = boundedObject('Simulation',256*1024);
+const inputs = {validateRoute:draft,validateConnection:draft,history:draft,discardPending:draft,receiptTarget:draft,dryRun:simulation};
+export const descriptors = [...noArgument,...Object.keys(inputs),'pause','resume','discover','describe','describeRoute',
+  'prepareRemoval','testConnection','pendingDisposition','watchCatalog'].map(method=>({
   id:'dsh-mcp-events#mcpEventsControl/'+method, service:'mcpEventsControl',namespace:'mcpEventsControl',method,
+  ...(method==='watchCatalog'?{mode:'stream',cancellation:{parameter:'signal'}}:{}),
   invocation:{kind:'direct'},result:codec('Result',value=>value),
-  parameters:['snapshot','overview','targets'].includes(method)?[]:[{name:'id',wire:'id',source:'json',codec:method.startsWith('validate') || method==='history'?codec('Draft',v=>{if(!v || typeof v!=='object' || Array.isArray(v) || JSON.stringify(v).length>16000)throw Error('Invalid draft');return v;}):identifier}],
+  parameters:noArgument.includes(method)?[]:[{name:'id',wire:'id',source:'json',codec:inputs[method]??identifier}],
 }));
-

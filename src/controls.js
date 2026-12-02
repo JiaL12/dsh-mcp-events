@@ -9,12 +9,19 @@ class Controls {
   overview() {return this.service.overview();}
   history(query) {return this.service.history(query);}
   testConnection(id) {return this.service.testConnection(id);}
+  hostConnections() {return this.service.hostConnections();}
+  dryRun(request) {return this.service.dryRun(request);}
+  diagnostics() {return this.service.diagnostics();}
+  pendingDisposition(id) {return this.service.pendingDisposition(id);}
+  discardPending(request) {return this.service.discardPending(request);}
+  receiptTarget(request) {return this.service.receiptTarget(request);}
   targets() {return this.service.targets();}
   validateRoute(route) {return this.service.validateRoute(route);}
   validateConnection(connection) {return this.service.validateConnection(connection);}
   pause(id) {return this.service.cancel(id);}
   prepareRemoval(id) {return this.service.prepareRemoval(id);}
   resume(id) {return this.service.resume(id);}
+  watchCatalog(id,signal) {return this.service.watchCatalog(id,signal);}
   describe(id) {return this.service.describe(id);}
   describeRoute(id) {return this.service.describeRoute(id);}
   discover(id) {return this.service.discover(id);}
