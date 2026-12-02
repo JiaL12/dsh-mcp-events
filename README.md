@@ -10,7 +10,7 @@ V0.6 retains schema version 4 and updates query indexes. For rollback, stop the 
 
 1. Add a connection in the component settings. Enter an MCP URL or copy an eligible Streamable HTTP entry from the host. Save it, then test discovery. A named credential stays in the DSH credential store. For an independent local server, select **stdio**, enter an absolute executable and working directory, review the argument array and credential scope, then authorize the process. [Local server setup](docs/STDIO.md)
 2. Choose an advertised event, native Session and workspace. Keep wakes off for the first subscription. Configure the mapped fields, enter a sample and run the offline check before saving. A simulated eligible result describes the local policy for this sample. Actual delivery also requires upstream authorization, capacity and host permission.
-3. Open the receipt after an event arrives. A handed-off event can be traced to its native Session, with the turn number when confirmed by the host log. The troubleshooting panel prepares a shareable JSON summary before you download it.
+3. Open the receipt after an event arrives. A handed-off event can be traced to its native Session, with a copyable message ID and, when confirmed by the host log, the turn number, timestamp and event sequence. The troubleshooting panel prepares a shareable JSON summary before you download it.
 
 For a backlog, pause the subscription and review the count of pending events before confirming a disposition. [Operator recovery](docs/OPERATIONS.md) · [Ecosystem compatibility](docs/ECOSYSTEM.md)
 

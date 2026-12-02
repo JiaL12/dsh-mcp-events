@@ -19,6 +19,12 @@ For the official Everything Server, use a separately installed Node executable, 
 
 Select that connection when creating a subscription. Poll and Push use the same SQLite checkpoints, filtering, deduplication, event queue and Session routing as HTTP. Auto selects from the server's advertised modes. A webhook callback requires an HTTP connection. Standard MCP servers also need to implement the Events extension to serve subscriptions.
 
+To repeat the official two-subscription test, pass the installed server entry point and an existing private evidence directory to the demo. It creates a fresh database, starts the real server, kills its own child to exercise recovery, and records simulated Agent handoffs and process IDs.
+
+```sh
+node demo/everything-stdio.mjs /opt/mcp/server-everything/dist/index.js /path/to/evidence
+```
+
 ## Process and credential ownership
 
 The first live consumer starts a process. Concurrent subscriptions and discovery views with the same launch specification share it. Pausing a subscription cancels its stream. Closing the last consumer or unloading the plugin closes stdin, waits for exit and escalates termination if necessary. On a crash, pending requests fail and the existing acquisition backoff retries using the durable route cursor. A new command, working directory, argument list or credential reference changes the stream identity and requires a new subscription ID. Existing host-managed stdio entries are never imported or started.
