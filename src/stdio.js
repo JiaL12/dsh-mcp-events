@@ -57,9 +57,17 @@ function connect(spec,env,closeMs) {
   const child=spawn(exe,spec.args,{cwd:dir,env,shell:false,windowsHide:true,detached:!windows,stdio:['pipe','pipe','ignore']});
   const pending=new Map(),closed=Promise.withResolvers();
   let number=0,stopping,exited=false,fault;
-  function shutdown(reason=failure('STDIO_CLOSED')) {
+  function invalidate(reason) {
     fault??=reason;
     for (const item of pending.values()) item.reject(fault);
+  }
+  function killGroup() {
+    // detached:true makes this child the leader of a new POSIX process group.
+    // Act at exit while the generation is current, never on a saved PID later.
+    try {process.kill(-child.pid,'SIGKILL');}catch{}
+  }
+  function shutdown(reason=failure('STDIO_CLOSED')) {
+    invalidate(reason);
     if (stopping) return stopping;
     stopping=(async()=>{
       child.stdin.end();
@@ -75,7 +83,7 @@ function connect(spec,env,closeMs) {
           kill.once('close',()=>clearTimeout(deadline));
           kill.on('error',()=>{});
         } else {
-          try {process.kill(-child.pid,'SIGKILL');}catch{}
+          killGroup();
         }
       }
       if (await waitForClose(closeMs)) return;
@@ -93,7 +101,15 @@ function connect(spec,env,closeMs) {
     return Promise.race([closed.promise.then(()=>true),new Promise(ok=>{timer=setTimeout(ok,ms,false);})])
       .finally(()=>clearTimeout(timer));
   }
-  child.once('close',()=>{exited=true;fault??=failure('STDIO_DISCONNECTED');for(const item of pending.values())item.reject(fault);closed.resolve();});
+  child.once('exit',()=>{
+    // close is delayed if a descendant inherited stdout. No traffic belongs to
+    // this generation after its direct server exits, even with a valid ID.
+    invalidate(failure('STDIO_DISCONNECTED'));
+    child.stdin.destroy();child.stdout.destroy();
+    if (!windows) killGroup();
+    // On Windows an exited parent no longer identifies a tree for taskkill /T.
+  });
+  child.once('close',()=>{exited=true;invalidate(failure('STDIO_DISCONNECTED'));closed.resolve();});
   child.on('error',()=>shutdown(failure('STDIO_START_FAILED')));
   child.stdin.on('error',()=>shutdown(failure('STDIO_DISCONNECTED')));
   child.stdout.on('error',()=>shutdown(failure('STDIO_DISCONNECTED')));

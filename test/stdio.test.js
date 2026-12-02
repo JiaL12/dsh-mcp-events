@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {setTimeout as delay} from 'node:timers/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -55,6 +56,36 @@ test('malformed or oversized stdout terminates the affected process with bounded
     const {wire}=fixture(t);
     await assert.rejects(call(wire,{operation:op}),{code});
     await wire.close();
+  }
+});
+test('direct server exit revokes inherited stdout and allows a fresh generation while a descendant holds the pipe',async t=>{
+  const {wire,log,cwd}=fixture(t);
+  const {result:original}=await call(wire);
+  const names=[];
+  const callDone=wire.exchange('events/stream',{operation:'exit-with-holder'},AbortSignal.timeout(8000),
+    (_method,params)=>names.push(params.name));
+  try {
+    await assert.rejects(callDone,{code:'STDIO_DISCONNECTED'});
+    const {result:fresh}=await call(wire);
+    assert.notEqual(fresh.pid,original.pid);
+    assert.equal(existsSync(join(cwd,'holder.done')),false,'a new generation can start before the orphan closes its pipe');
+    assert(!names.includes('after-exit'),'the old request never accepts a frame from the orphan');
+    assert(log().some(e=>e.event==='holder'));
+  } finally {
+    writeFileSync(join(cwd,'release-holder'),'1');
+    if (process.platform==='win32') {
+      // Once its parent has already exited, taskkill /T cannot identify this
+      // descendant. Let the controlled fixture finish before deleting its cwd.
+      const holder=log().find(e=>e.event==='holder')?.holder;
+      for(let i=0;holder&&i<200&&!existsSync(join(cwd,'holder.done'));i++) {
+        try {process.kill(holder,0);}catch{break;}
+        await delay(10);
+      }
+    }
+  }
+  if (process.platform!=='win32') {
+    await delay(100);
+    assert.equal(existsSync(join(cwd,'holder.done')),false,'the dedicated process group was terminated');
   }
 });
 test('service close interrupts an uncooperative credential resolver and terminates a server which ignores EOF',async t=>{
