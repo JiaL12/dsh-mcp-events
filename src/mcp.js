@@ -206,7 +206,7 @@ export function eventsClient(endpoint, options = {}) {
       throw new McpError('CATALOG_PAGE_LIMIT');
     },
     subscribe(d,args,delivery,cursor,signal) {
-      return request('events/subscribe',{name:d.name,arguments:args,delivery,cursor,ttlMs:3600000},signal,eventHeaders(d,args));
+      return request('events/subscribe',{name:d.name,arguments:args,delivery,cursor,maxAgeMs:options.maxAgeMs,ttlMs:3600000},signal,eventHeaders(d,args));
     },
     unsubscribe(d,args,url,signal) {
       return request('events/unsubscribe',{name:d.name,arguments:args,delivery:{mode:'webhook',url}},signal,eventHeaders(d,args));
@@ -217,7 +217,7 @@ export function eventsClient(endpoint, options = {}) {
       const arm=ms=>{clearTimeout(timer);timer=setTimeout(()=>stop.abort(new McpError('HEARTBEAT_TIMEOUT')),ms);};
       arm(requestTimeout);
       try {
-        await request('events/stream',{name:d.name,arguments:args,cursor,heartbeatMs:15000},
+        await request('events/stream',{name:d.name,arguments:args,cursor,maxAgeMs:options.maxAgeMs,heartbeatMs:15000},
           AbortSignal.any([signal,stop.signal]),eventHeaders(d,args),(method,p)=>{
             if(method==='notifications/events/terminated')throw termination(p.error);
             if(method==='notifications/events/active'){
@@ -236,7 +236,7 @@ export function eventsClient(endpoint, options = {}) {
       finally {clearTimeout(timer);stop.abort();}
     },
     async poll(descriptor, args, cursor, signal) {
-      const result = await request('events/poll', {name: descriptor.name, arguments: args, cursor, maxEvents: maxPollEvents}, signal, eventHeaders(descriptor, args));
+      const result = await request('events/poll', {name: descriptor.name, arguments: args, cursor, maxAgeMs:options.maxAgeMs, maxEvents: maxPollEvents}, signal, eventHeaders(descriptor, args));
       result.cursor ??= null;
       const validCursor = result.cursor === null || (typeof result.cursor === 'string' && Buffer.byteLength(result.cursor) <= 128 * 1024);
       if (result.resultType !== 'complete' || !Array.isArray(result.events) || result.events.length > maxPollEvents || !validCursor || typeof result.truncated !== 'boolean' || typeof result.hasMore !== 'boolean' || !Number.isSafeInteger(result.nextPollMs) || result.nextPollMs < 0 || result.nextPollMs > 2_147_483_647) {

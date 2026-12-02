@@ -68,6 +68,7 @@ function validatedRoutes(config, connections) {
       sessionId: route.sessionId, workspace: localDirectory(route.workspace), sandboxMode: route.sandboxMode,
       wake: route.wake, instruction: route.instruction, args: structuredClone(args), ...(projection?{projection}:{}), issue, bearerRef:source.bearerRef,
       ...(route.createSession ? {createSession:true} : {}), ...(verify ? {verify} : {}),
+      ...(route.maxAgeMs===undefined ? {} : {maxAgeMs:boundedInteger(route.maxAgeMs,'maxAgeMs',0,Number.MAX_SAFE_INTEGER)}),
       maxWakes: route.maxWakes === undefined ? undefined : boundedInteger(route.maxWakes, 'maxWakes', 1, 100),
       minimumWakeIntervalMs: boundedInteger(route.minimumWakeIntervalMs ?? 30_000, 'minimumWakeIntervalMs', 1000, 86_400_000),
       pollFloorMs: boundedInteger(route.pollFloorMs ?? 1000, 'pollFloorMs', 1000, 60_000),
@@ -313,7 +314,7 @@ export function start(ctx, config, options = {}) {
     const {route} = state;
     const signal = state.abort.signal;
     const secret=async ref=>(await ctx.get('credentials')?.resolve(ref))?.value ?? process.env[ref];
-    const client=eventsClient(route.endpoint,{...options,token:route.bearerRef?()=>secret(route.bearerRef):undefined});
+    const client=eventsClient(route.endpoint,{...options,maxAgeMs:route.maxAgeMs,token:route.bearerRef?()=>secret(route.bearerRef):undefined});
     async function tasks() {
       while(!signal.aborted){
         state.waiting=undefined;

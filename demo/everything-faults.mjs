@@ -8,6 +8,7 @@ import {once} from 'node:events';
 import {setTimeout as sleep} from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import {start} from '../src/index.js';
+import {eventsClient} from '../src/mcp.js';
 import {createServer} from 'node:net';
 if(process.argv[2]==='worker'){
   const [folder,endpoint,transport]=process.argv.slice(3);
@@ -38,6 +39,22 @@ if(process.argv[2]==='worker'){
     assert.equal(new Set(last.recent.map(e=>e.key)).size,last.recent.length);
     const firstTick=Number(first.cursor.match(/\d+$/)[0]),lastTick=Number(last.cursor.match(/\d+$/)[0]);
     assert.equal(last.recent.length-first.recent.length,lastTick-firstTick);
-    console.log(JSON.stringify({first:first.cursor,reconnected:resumed.cursor,afterClientCrashAndSwitchToPoll:last.cursor,uniqueEvents:last.recent.length,gaps:last.gaps,folder}));
+    // An explicit age floor asks the upstream to skip an old real checkpoint.
+    const bounded=eventsClient(endpoint,{maxAgeMs:0});
+    const descriptor=(await bounded.discover()).get('clock-tick');
+    const fresh=await bounded.poll(descriptor,{},null);
+    assert.equal(fresh.truncated,false);assert.equal(fresh.events.length,0);
+    const page=await bounded.poll(descriptor,{},first.cursor);
+    assert.equal(page.truncated,true);assert.notEqual(page.cursor,first.cursor);
+    const stopStream=new AbortController();
+    const signal=AbortSignal.any([stopStream.signal,AbortSignal.timeout(10000)]);
+    let activation;
+    await assert.rejects(bounded.stream(descriptor,{},first.cursor,signal,result=>{
+      activation=result;stopStream.abort();
+    }),{name:'AbortError'});
+    assert.equal(activation.truncated,true);
+    console.log(JSON.stringify({first:first.cursor,reconnected:resumed.cursor,afterClientCrashAndSwitchToPoll:last.cursor,
+      uniqueEvents:last.recent.length,gaps:last.gaps,maxAgeMs:0,pollTruncated:page.truncated,pushTruncated:activation.truncated,
+      nullCursorTruncated:fresh.truncated,folder}));
   }finally{await stop(client);await stop(server);}
 }

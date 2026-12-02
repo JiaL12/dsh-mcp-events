@@ -49,3 +49,23 @@ test('a changed Webhook subscription schema requests rediscovery',async()=>{
     id:JSON.parse(init.body).id,error:{code:-32026,message:'Unsupported',data:{reason:'schema_changed',feature:'inputSchema'}}})});
   await assert.rejects(client.subscribe(descriptor,{}, {mode:'webhook'},null),{code:'EVENT_CATALOG_CHANGED'});
 });
+
+test('the age bound is optional on every replay request and never changes the subscription key',async()=>{
+  for(const maxAgeMs of [undefined,0,300000]){
+    const methods=[];
+    const client=eventsClient('http://localhost:1',{maxAgeMs,fetch:async(_,init)=>{
+      const {method,params,id}=JSON.parse(init.body);methods.push(method);
+      assert.equal(Object.hasOwn(params,'maxAgeMs'),method!=='events/unsubscribe' && maxAgeMs!==undefined);
+      if(method!=='events/unsubscribe'){
+        assert.equal(params.maxAgeMs,maxAgeMs);
+        assert.equal(params.cursor,'opaque');
+      }
+      return rpc(id,{events:[],cursor:'fresh',truncated:true,hasMore:false,nextPollMs:1000});
+    }});
+    assert.equal((await client.poll(descriptor,{},'opaque')).truncated,true);
+    await assert.rejects(client.stream(descriptor,{},'opaque',new AbortController().signal,()=>{}),{code:'STREAM_ENDED'});
+    await client.subscribe(descriptor,{}, {mode:'webhook'},'opaque');
+    await client.unsubscribe(descriptor,{},'https://example.invalid/hook');
+    assert.deepEqual(methods,['events/poll','events/stream','events/subscribe','events/unsubscribe']);
+  }
+});
