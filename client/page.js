@@ -37,6 +37,8 @@ const words = {
   'not-configured':['No verifier','未配置验证'], 'not-run':['Not run','未执行'], none:['—','—']
 };
 Object.assign(words,{
+  maxWakes:['Wake budget (1–100, blank for unlimited)','唤醒次数上限（1–100，留空为不限）'],budgetHelp:['To admit queued work, pause this subscription, increase its finite wake budget, save and resume.','若需继续处理积压事件，请暂停订阅，调高有限唤醒次数上限，保存后恢复。'],usedBy:['Used by subscriptions','使用此连接的订阅'],clearFilters:['Clear filters','清除筛选'],reloadHistory:['Reload history','重新读取历史'],
+  unknownHelp:['Check the destination Session for this delivery ID and verify any external action before starting another task.','请在目标会话中核对本次投递 ID 和已有工具操作，确认外部结果后再决定是否发起新任务。'],
   edit:['Edit','编辑'],duplicate:['Duplicate','复制'],drop:['Remove','移除'],duplicateId:['This ID is already in use.','此 ID 已被使用。'],
   editHint:['Pause and drain the subscription before changing task rules. Duplicate it for a different source or destination.','修改任务规则前请先暂停并完成队列中的任务。更换来源或目标时请复制订阅。'],
   connectionInUse:['Subscriptions use this connection. Create another connection to change the source.','有订阅正在使用此连接。更换来源时请新建连接。'],
@@ -44,7 +46,7 @@ Object.assign(words,{
   destination:['Destination','投递目标'],persistedFields:['Stored projection','已存储的投影'],expectedObject:['Enter a JSON object.','请输入 JSON 对象。'],
   inputFields:['Subscription parameter schema','订阅参数结构'],comparison:['Operator','比较方式'],value:['Value','比较值'],conditions:['Match all conditions','同时满足以下条件'],addCondition:['Add condition','添加条件'],
   sampleFormat:['Sample format','样本格式'],sampleLimit:['The sample exceeds 64 KiB.','样本超过 64 KiB。'],payload:['Event data','事件数据'],envelope:['MCP occurrence','MCP 事件信封'],
-  invalidEnvelope:['Expected a matching MCP occurrence with name, eventId, timestamp and object data.','请输入含匹配事件名、eventId、时间戳和 data 对象的 MCP 事件信封。'],maxAge:['Maximum upstream replay age (ms, optional)','上游回放时间上限（毫秒，可选）'],notForwarded:['Rejected','已拦截'],noDescriptor:['Discover this event on the selected connection.','请先在所选连接中发现此事件。'],badArgs:['Parameters do not match the advertised schema.','参数不符合服务端声明的结构。'],
+  invalidEnvelope:['Expected a matching MCP occurrence with name, eventId, timestamp and object data.','请输入含匹配事件名、eventId、时间戳和 data 对象的 MCP 事件信封。'],maxAge:['Requested replay age (ms, if supported by upstream)','请求的回放时间上限（毫秒，取决于上游支持）'],notForwarded:['Rejected','已拦截'],noDescriptor:['Discover this event on the selected connection.','请先在所选连接中发现此事件。'],badArgs:['Parameters do not match the advertised schema.','参数不符合服务端声明的结构。'],
   advancedOptions:['Transport, verification and scheduling','传输、验证与调度'],preset:['Editable preset','可编辑预设'],
   search:['Search history','搜索历史'],all:['All statuses','所有状态'],status:['Status','状态'],noMatch:['No matching events.','没有符合条件的事件。'],
   noPageMatch:['No matches in this page.','本页没有匹配事件。'],previous:['Previous','上一页'],next:['Next','下一页'],page:['Page','页'],receipt:['Delivery ID','投递 ID'],attempts:['Handoff attempts','交接次数'],

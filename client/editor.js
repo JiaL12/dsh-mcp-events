@@ -150,6 +150,7 @@ function RouteEditor({source,copy,connections,api,t,commit,close,busy}) {
       check('wake','wake'),draft.wake?h('div',null,check('createSession','create'),h('label',null,t('template'),h('textarea',{rows:3,maxLength:2000,value:draft.instruction??'',onChange:e=>patch({instruction:e.target.value})}))):null,
       h('details',{className:'editor'},h('summary',null,t('advancedOptions')),
         h('div',{className:'fields'},h('label',null,t('transport'),h('select',{value:draft.transport??'auto',onChange:e=>patch({transport:e.target.value})},...['auto',...descriptor.delivery].map(v=>h('option',{key:v},v)))),
+          h('label',null,t('maxWakes'),h('input',{type:'number',min:1,max:100,step:1,value:draft.maxWakes??'',onChange:e=>patch({maxWakes:e.target.value===''?undefined:Number(e.target.value)})})),
           h('label',null,t('maxAge'),h('input',{type:'number',min:0,step:1,value:draft.maxAgeMs??'',onChange:e=>patch({maxAgeMs:e.target.value===''?undefined:Number(e.target.value)})})),
           ...(draft.transport==='webhook'?Object.entries({url:'callback',port:'port',path:'path',secretRef:'secretRef'}).map(([k,label])=>h('label',{key:k},t(label),h('input',{value:draft.webhook?.[k]??'',onChange:e=>patch({webhook:{...draft.webhook,[k]:k==='port'?Number(e.target.value):e.target.value}})}))):[])),
         h('div',{className:'fields'},h('label',null,t('filename'),h('input',{value:draft.verify?.file??'',onChange:e=>patch({verify:e.target.value?{...draft.verify,file:e.target.value}:undefined})})),

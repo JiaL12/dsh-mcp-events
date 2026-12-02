@@ -1,12 +1,26 @@
 function Connections({connections,routes,api,t,save,busy,ready,revision}) {
   const [draft,setDraft]=useState(null),[editing,setEditing]=useState(false),[confirm,setConfirm]=useState('');
   const [base,setBase]=useState(null),[message,tell]=useState(''),[testing,setTesting]=useState(false);
-  const referenced=id=>routes.some(r=>r.connection===id);
+  const [reports,setReports]=useState({});
+  const dependencies=id=>routes.filter(route=>route.connection===id).map(route=>route.id);
+  const signature=connection=>JSON.stringify([connection.id,connection.endpoint,connection.bearerRef]);
+  function forget(id){setReports(old=>Object.fromEntries(Object.entries(old).filter(([key])=>key!==id)));}
   function open(connection){setEditing(!!connection);setDraft({...connection});setBase(revision);tell('');setConfirm('');}
-  async function test(id){
-    setTesting(true);tell('');
-    try{const v=await api.testConnection(id);tell(t('connected')+' · '+v.events+' '+t('eventTypes')+' · '+v.modes.join(', ')+' · '+v.elapsedMs+' ms');}
-    catch(e){tell(e.message);}finally{setTesting(false);}
+  async function test(connection){
+    setTesting(connection.id);tell('');
+    const binding=signature(connection);
+    let report;
+    try{report={value:await api.testConnection(connection.id)};}
+    catch(error){report={error:error.message};}
+    setReports(previous=>({...previous,[connection.id]:{...report,binding,at:new Date().toLocaleTimeString()}}));
+    setTesting(false);
+  }
+  function testResult(connection){
+    if(testing===connection.id)return h('small',{role:'status'},t('working'));
+    const report=reports[connection.id];
+    if(!report||report.binding!==signature(connection))return null;
+    const v=report.value;
+    return h('small',{role:report.error?'alert':'status'},report.error??(t('connected')+' · '+v.events+' '+t('eventTypes')+' · '+v.modes.join(', ')+' · '+v.elapsedMs+' ms'),' · ',report.at);
   }
   async function persist(){
     try {
@@ -15,22 +29,22 @@ function Connections({connections,routes,api,t,save,busy,ready,revision}) {
       if(!entry.bearerRef)delete entry.bearerRef;
       await api.validateConnection(entry);
       await save('connections',editing?connections.map(c=>c.id===entry.id?entry:c):[...connections,entry],base);
-      setDraft(null);tell(t('ok'));
+      forget(entry.id);setDraft(null);tell(t('ok'));
     }catch(e){tell(e.message);}
   }
   return h('details',{className:'editor'},h('summary',null,t('connections'),' · ',connections.length),
-    ...connections.map(c=>h('div',{className:'route',key:c.id},h('div',null,h('strong',null,c.id),h('div',{className:'routeMeta'},c.endpoint)),
-      h('div',{className:'actions'},h('button',{disabled:testing||busy,onClick:()=>test(c.id)},t('testConnection')),
-        h('button',{disabled:busy||!ready||referenced(c.id),title:referenced(c.id)?t('connectionInUse'):undefined,onClick:()=>open(c)},t('edit')),
-        h('button',{disabled:busy||!ready||referenced(c.id),title:referenced(c.id)?t('connectionInUse'):undefined,onClick:async()=>{
+    ...connections.map(c=>h('div',{className:'route',key:c.id},h('div',null,h('strong',null,c.id),h('div',{className:'routeMeta'},c.endpoint),testResult(c),dependencies(c.id).length?h('details',null,h('summary',null,t('usedBy')+' · '+dependencies(c.id).length),h('small',null,dependencies(c.id).join(', '))):null),
+      h('div',{className:'actions'},h('button',{disabled:testing||busy,onClick:()=>test(c)},t('testConnection')),
+        h('button',{disabled:busy||!ready||dependencies(c.id).length>0,title:dependencies(c.id).length>0?t('connectionInUse'):undefined,onClick:()=>open(c)},t('edit')),
+        h('button',{disabled:busy||!ready||dependencies(c.id).length>0,title:dependencies(c.id).length>0?t('connectionInUse'):undefined,onClick:async()=>{
           if(confirm!==c.id){setConfirm(c.id);setBase(revision);return;}
-          try {await save('connections',connections.filter(v=>v.id!==c.id),base);setConfirm('');tell(t('ok'));}catch(e){tell(e.message);}
+          try {await save('connections',connections.filter(v=>v.id!==c.id),base);forget(c.id);setConfirm('');tell(t('ok'));}catch(e){tell(e.message);}
         }},t(confirm===c.id?'confirm':'drop')),confirm===c.id?h('button',{onClick:()=>setConfirm('')},t('cancel')):null))),
     draft?h('fieldset',{className:'formBody',disabled:busy||!ready},
       h('div',{className:'fields'},...Object.entries({id:'cid',endpoint:'endpoint',bearerRef:'credential'}).map(([key,label])=>h('label',{key},t(label),h('input',{disabled:key==='id'&&editing,value:draft[key]??'',onChange:e=>setDraft({...draft,[key]:e.target.value})})))),
       h('div',{className:'actions'},h('button',{disabled:!draft.id||!draft.endpoint,onClick:persist},t('saveConnection')),h('button',{onClick:()=>setDraft(null)},t('cancel')))):
       h('button',{disabled:busy||!ready,onClick:()=>open(null)},t('addConnection')),
-    testing||message?h('p',{role:'status'},testing?t('working'):message):null);
+    message?h('p',{role:'status'},message):null);
 }
 
 function Page({form,t,api}) {
@@ -83,7 +97,7 @@ function Page({form,t,api}) {
         act(async()=>{await api.prepareRemoval(route.id);await save('subscriptions',routes.filter(r=>r.id!==route.id),remove.revision);setRemove(null);});},!ready||!!editor):null,
       remove?button('cancel',()=>setRemove(null)):null),
       selected.lastError||selected.waiting||selected.activation||selected.gaps||selected.possibleGaps?h('div',{className:'diagnostic'},...[
-        selected.lastError,selected.waiting&&label(selected.waiting),selected.activation&&label(selected.activation),
+        selected.lastError,selected.waiting&&label(selected.waiting),selected.waiting==='wake-limit'&&t('budgetHelp'),selected.activation&&label(selected.activation),
         selected.gaps&&t('gap')+' · '+selected.gaps,selected.possibleGaps&&t('possibleGap')+' · '+selected.possibleGaps,
       ].filter(Boolean).map((line,i)=>h('p',{key:i},line))):null):null),
     editor?h('section',null,h(RouteEditor,{key:(editor.source?.id??'new')+'-'+editor.copy,source:editor.source,copy:editor.copy,connections,api,t,commit,close:()=>setEditor(null),busy:busy||!ready})):null,

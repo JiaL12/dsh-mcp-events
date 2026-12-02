@@ -291,6 +291,7 @@ function RouteEditor({source,copy,connections,api,t,commit,close,busy}) {
       check('wake','wake'),draft.wake?h('div',null,check('createSession','create'),h('label',null,t('template'),h('textarea',{rows:3,maxLength:2000,value:draft.instruction??'',onChange:e=>patch({instruction:e.target.value})}))):null,
       h('details',{className:'editor'},h('summary',null,t('advancedOptions')),
         h('div',{className:'fields'},h('label',null,t('transport'),h('select',{value:draft.transport??'auto',onChange:e=>patch({transport:e.target.value})},...['auto',...descriptor.delivery].map(v=>h('option',{key:v},v)))),
+          h('label',null,t('maxWakes'),h('input',{type:'number',min:1,max:100,step:1,value:draft.maxWakes??'',onChange:e=>patch({maxWakes:e.target.value===''?undefined:Number(e.target.value)})})),
           h('label',null,t('maxAge'),h('input',{type:'number',min:0,step:1,value:draft.maxAgeMs??'',onChange:e=>patch({maxAgeMs:e.target.value===''?undefined:Number(e.target.value)})})),
           ...(draft.transport==='webhook'?Object.entries({url:'callback',port:'port',path:'path',secretRef:'secretRef'}).map(([k,label])=>h('label',{key:k},t(label),h('input',{value:draft.webhook?.[k]??'',onChange:e=>patch({webhook:{...draft.webhook,[k]:k==='port'?Number(e.target.value):e.target.value}})}))):[])),
         h('div',{className:'fields'},h('label',null,t('filename'),h('input',{value:draft.verify?.file??'',onChange:e=>patch({verify:e.target.value?{...draft.verify,file:e.target.value}:undefined})})),
@@ -304,6 +305,7 @@ function RouteEditor({source,copy,connections,api,t,commit,close,busy}) {
 
 function EventHistory({id,api,t,epoch}) {
   const [search,setSearch]=useState(''),[query,setQuery]=useState(''),[status,setStatus]=useState('all');
+  const [retry,reload]=useState(0);
   const [pages,setPages]=useState([null]),[result,setResult]=useState(null),[error,fail]=useState('');
   const before=pages.at(-1);
   const label=k=>k&&Object.hasOwn(words,k)?t(k):String(k??t('none'));
@@ -318,7 +320,7 @@ function EventHistory({id,api,t,epoch}) {
       finally{if(active&&before==null&&!query&&status==='all')timer=setTimeout(read,4500);}
     }
     read();return()=>{active=false;clearTimeout(timer);};
-  },[id,status,query,before,epoch,api]);
+  },[id,status,query,before,epoch,api,retry]);
   function details(row){
     let data;try{data=JSON.parse(row.mapped_data);}catch{}
     const fields=[
@@ -327,18 +329,20 @@ function EventHistory({id,api,t,epoch}) {
     ].filter(([,v])=>v!=null);
     return h('details',null,h('summary',null,row.issue_number?'#'+row.issue_number:row.key.slice(0,12)),
       h('dl',null,...fields.map(([key,value])=>h(React.Fragment,{key},h('dt',null,t(key)),h('dd',null,key==='reason'||key==='taskReason'?label(value):String(value))))),
-      row.held?h('p',null,t('awaiting-idle')):null,h('strong',null,t('persistedFields')),data==null?h('p',null,t('pruned')):h('pre',null,JSON.stringify(data,null,2)));
+      row.held?h('p',null,t('awaiting-idle')):null,
+      row.task==='unknown'||row.reason==='handoff-unconfirmed'?h('p',{className:'diagnostic'},t('unknownHelp')):null,h('strong',null,t('persistedFields')),data==null?h('p',null,t('pruned')):h('pre',null,JSON.stringify(data,null,2)));
   }
   return h('section',null,h('h4',null,t('history'),' · ',id),
     h('form',{className:'actions',onSubmit:e=>{e.preventDefault();setQuery(search.trim());setPages([null]);}},
       h('input',{type:'search','aria-label':t('search'),placeholder:t('search'),maxLength:128,value:search,onChange:e=>{setSearch(e.target.value);if(!e.target.value){setQuery('');setPages([null]);}}}),
       h('button',{type:'submit'},t('search')),h('select',{'aria-label':t('status'),value:status,onChange:e=>{setStatus(e.target.value);setPages([null]);}},
         ...['all','pending','dispatching','delivered','rejected','tracking','completed','failed','unknown','verified'].map(s=>h('option',{key:s,value:s},t(s))))),
-    error?h('p',{role:'alert'},error):null,!result&&!error?h('p',{role:'status'},t('working')):null,
+    error?h('div',{className:'actions'},h('p',{role:'alert'},error),h('button',{onClick:()=>reload(n=>n+1)},t('reloadHistory'))):null,!result&&!error?h('p',{role:'status'},t('working')):null,
     result?.rows.length?h('div',{className:'scroll'},h('table',null,h('thead',null,h('tr',null,...['received','identity','delivery','task','result'].map(k=>h('th',{key:k},t(k))))),
       h('tbody',null,...result.rows.map(row=>h('tr',{key:row.seq},h('td',null,new Date(row.received_at).toLocaleString()),h('td',null,details(row)),
         h('td',null,label(row.reason==='observe-only'?'observe-only':row.reason==='handoff-unconfirmed'?'unknown':row.state)),h('td',null,label(row.task)),h('td',null,label(row.verification))))))):
-      result?h('p',{className:'muted'},t(result.partial?'noPageMatch':query||status!=='all'?'noMatch':'noHistory')):null,
+      result?h('div',null,h('p',{className:'muted'},t(result.partial?'noPageMatch':query||status!=='all'?'noMatch':'noHistory')),
+        query||status!=='all'?h('button',{onClick:()=>{setSearch('');setQuery('');setStatus('all');setPages([null]);}},t('clearFilters')):null):null,
     (pages.length>1||result?.nextBefore!=null)?h('div',{className:'actions'},h('button',{type:'button',disabled:pages.length===1,onClick:()=>setPages(p=>p.slice(0,-1))},t('previous')),
       h('span',null,t('page'),' ',pages.length),h('button',{type:'button',disabled:result?.nextBefore==null,onClick:()=>setPages(p=>[...p,result.nextBefore])},t('next'))):null);
 }
@@ -346,12 +350,26 @@ function EventHistory({id,api,t,epoch}) {
 function Connections({connections,routes,api,t,save,busy,ready,revision}) {
   const [draft,setDraft]=useState(null),[editing,setEditing]=useState(false),[confirm,setConfirm]=useState('');
   const [base,setBase]=useState(null),[message,tell]=useState(''),[testing,setTesting]=useState(false);
-  const referenced=id=>routes.some(r=>r.connection===id);
+  const [reports,setReports]=useState({});
+  const dependencies=id=>routes.filter(route=>route.connection===id).map(route=>route.id);
+  const signature=connection=>JSON.stringify([connection.id,connection.endpoint,connection.bearerRef]);
+  function forget(id){setReports(old=>Object.fromEntries(Object.entries(old).filter(([key])=>key!==id)));}
   function open(connection){setEditing(!!connection);setDraft({...connection});setBase(revision);tell('');setConfirm('');}
-  async function test(id){
-    setTesting(true);tell('');
-    try{const v=await api.testConnection(id);tell(t('connected')+' · '+v.events+' '+t('eventTypes')+' · '+v.modes.join(', ')+' · '+v.elapsedMs+' ms');}
-    catch(e){tell(e.message);}finally{setTesting(false);}
+  async function test(connection){
+    setTesting(connection.id);tell('');
+    const binding=signature(connection);
+    let report;
+    try{report={value:await api.testConnection(connection.id)};}
+    catch(error){report={error:error.message};}
+    setReports(previous=>({...previous,[connection.id]:{...report,binding,at:new Date().toLocaleTimeString()}}));
+    setTesting(false);
+  }
+  function testResult(connection){
+    if(testing===connection.id)return h('small',{role:'status'},t('working'));
+    const report=reports[connection.id];
+    if(!report||report.binding!==signature(connection))return null;
+    const v=report.value;
+    return h('small',{role:report.error?'alert':'status'},report.error??(t('connected')+' · '+v.events+' '+t('eventTypes')+' · '+v.modes.join(', ')+' · '+v.elapsedMs+' ms'),' · ',report.at);
   }
   async function persist(){
     try {
@@ -360,22 +378,22 @@ function Connections({connections,routes,api,t,save,busy,ready,revision}) {
       if(!entry.bearerRef)delete entry.bearerRef;
       await api.validateConnection(entry);
       await save('connections',editing?connections.map(c=>c.id===entry.id?entry:c):[...connections,entry],base);
-      setDraft(null);tell(t('ok'));
+      forget(entry.id);setDraft(null);tell(t('ok'));
     }catch(e){tell(e.message);}
   }
   return h('details',{className:'editor'},h('summary',null,t('connections'),' · ',connections.length),
-    ...connections.map(c=>h('div',{className:'route',key:c.id},h('div',null,h('strong',null,c.id),h('div',{className:'routeMeta'},c.endpoint)),
-      h('div',{className:'actions'},h('button',{disabled:testing||busy,onClick:()=>test(c.id)},t('testConnection')),
-        h('button',{disabled:busy||!ready||referenced(c.id),title:referenced(c.id)?t('connectionInUse'):undefined,onClick:()=>open(c)},t('edit')),
-        h('button',{disabled:busy||!ready||referenced(c.id),title:referenced(c.id)?t('connectionInUse'):undefined,onClick:async()=>{
+    ...connections.map(c=>h('div',{className:'route',key:c.id},h('div',null,h('strong',null,c.id),h('div',{className:'routeMeta'},c.endpoint),testResult(c),dependencies(c.id).length?h('details',null,h('summary',null,t('usedBy')+' · '+dependencies(c.id).length),h('small',null,dependencies(c.id).join(', '))):null),
+      h('div',{className:'actions'},h('button',{disabled:testing||busy,onClick:()=>test(c)},t('testConnection')),
+        h('button',{disabled:busy||!ready||dependencies(c.id).length>0,title:dependencies(c.id).length>0?t('connectionInUse'):undefined,onClick:()=>open(c)},t('edit')),
+        h('button',{disabled:busy||!ready||dependencies(c.id).length>0,title:dependencies(c.id).length>0?t('connectionInUse'):undefined,onClick:async()=>{
           if(confirm!==c.id){setConfirm(c.id);setBase(revision);return;}
-          try {await save('connections',connections.filter(v=>v.id!==c.id),base);setConfirm('');tell(t('ok'));}catch(e){tell(e.message);}
+          try {await save('connections',connections.filter(v=>v.id!==c.id),base);forget(c.id);setConfirm('');tell(t('ok'));}catch(e){tell(e.message);}
         }},t(confirm===c.id?'confirm':'drop')),confirm===c.id?h('button',{onClick:()=>setConfirm('')},t('cancel')):null))),
     draft?h('fieldset',{className:'formBody',disabled:busy||!ready},
       h('div',{className:'fields'},...Object.entries({id:'cid',endpoint:'endpoint',bearerRef:'credential'}).map(([key,label])=>h('label',{key},t(label),h('input',{disabled:key==='id'&&editing,value:draft[key]??'',onChange:e=>setDraft({...draft,[key]:e.target.value})})))),
       h('div',{className:'actions'},h('button',{disabled:!draft.id||!draft.endpoint,onClick:persist},t('saveConnection')),h('button',{onClick:()=>setDraft(null)},t('cancel')))):
       h('button',{disabled:busy||!ready,onClick:()=>open(null)},t('addConnection')),
-    testing||message?h('p',{role:'status'},testing?t('working'):message):null);
+    message?h('p',{role:'status'},message):null);
 }
 
 function Page({form,t,api}) {
@@ -428,7 +446,7 @@ function Page({form,t,api}) {
         act(async()=>{await api.prepareRemoval(route.id);await save('subscriptions',routes.filter(r=>r.id!==route.id),remove.revision);setRemove(null);});},!ready||!!editor):null,
       remove?button('cancel',()=>setRemove(null)):null),
       selected.lastError||selected.waiting||selected.activation||selected.gaps||selected.possibleGaps?h('div',{className:'diagnostic'},...[
-        selected.lastError,selected.waiting&&label(selected.waiting),selected.activation&&label(selected.activation),
+        selected.lastError,selected.waiting&&label(selected.waiting),selected.waiting==='wake-limit'&&t('budgetHelp'),selected.activation&&label(selected.activation),
         selected.gaps&&t('gap')+' · '+selected.gaps,selected.possibleGaps&&t('possibleGap')+' · '+selected.possibleGaps,
       ].filter(Boolean).map((line,i)=>h('p',{key:i},line))):null):null),
     editor?h('section',null,h(RouteEditor,{key:(editor.source?.id??'new')+'-'+editor.copy,source:editor.source,copy:editor.copy,connections,api,t,commit,close:()=>setEditor(null),busy:busy||!ready})):null,
@@ -475,6 +493,8 @@ const words = {
   'not-configured':['No verifier','未配置验证'], 'not-run':['Not run','未执行'], none:['—','—']
 };
 Object.assign(words,{
+  maxWakes:['Wake budget (1–100, blank for unlimited)','唤醒次数上限（1–100，留空为不限）'],budgetHelp:['To admit queued work, pause this subscription, increase its finite wake budget, save and resume.','若需继续处理积压事件，请暂停订阅，调高有限唤醒次数上限，保存后恢复。'],usedBy:['Used by subscriptions','使用此连接的订阅'],clearFilters:['Clear filters','清除筛选'],reloadHistory:['Reload history','重新读取历史'],
+  unknownHelp:['Check the destination Session for this delivery ID and verify any external action before starting another task.','请在目标会话中核对本次投递 ID 和已有工具操作，确认外部结果后再决定是否发起新任务。'],
   edit:['Edit','编辑'],duplicate:['Duplicate','复制'],drop:['Remove','移除'],duplicateId:['This ID is already in use.','此 ID 已被使用。'],
   editHint:['Pause and drain the subscription before changing task rules. Duplicate it for a different source or destination.','修改任务规则前请先暂停并完成队列中的任务。更换来源或目标时请复制订阅。'],
   connectionInUse:['Subscriptions use this connection. Create another connection to change the source.','有订阅正在使用此连接。更换来源时请新建连接。'],
@@ -482,7 +502,7 @@ Object.assign(words,{
   destination:['Destination','投递目标'],persistedFields:['Stored projection','已存储的投影'],expectedObject:['Enter a JSON object.','请输入 JSON 对象。'],
   inputFields:['Subscription parameter schema','订阅参数结构'],comparison:['Operator','比较方式'],value:['Value','比较值'],conditions:['Match all conditions','同时满足以下条件'],addCondition:['Add condition','添加条件'],
   sampleFormat:['Sample format','样本格式'],sampleLimit:['The sample exceeds 64 KiB.','样本超过 64 KiB。'],payload:['Event data','事件数据'],envelope:['MCP occurrence','MCP 事件信封'],
-  invalidEnvelope:['Expected a matching MCP occurrence with name, eventId, timestamp and object data.','请输入含匹配事件名、eventId、时间戳和 data 对象的 MCP 事件信封。'],maxAge:['Maximum upstream replay age (ms, optional)','上游回放时间上限（毫秒，可选）'],notForwarded:['Rejected','已拦截'],noDescriptor:['Discover this event on the selected connection.','请先在所选连接中发现此事件。'],badArgs:['Parameters do not match the advertised schema.','参数不符合服务端声明的结构。'],
+  invalidEnvelope:['Expected a matching MCP occurrence with name, eventId, timestamp and object data.','请输入含匹配事件名、eventId、时间戳和 data 对象的 MCP 事件信封。'],maxAge:['Requested replay age (ms, if supported by upstream)','请求的回放时间上限（毫秒，取决于上游支持）'],notForwarded:['Rejected','已拦截'],noDescriptor:['Discover this event on the selected connection.','请先在所选连接中发现此事件。'],badArgs:['Parameters do not match the advertised schema.','参数不符合服务端声明的结构。'],
   advancedOptions:['Transport, verification and scheduling','传输、验证与调度'],preset:['Editable preset','可编辑预设'],
   search:['Search history','搜索历史'],all:['All statuses','所有状态'],status:['Status','状态'],noMatch:['No matching events.','没有符合条件的事件。'],
   noPageMatch:['No matches in this page.','本页没有匹配事件。'],previous:['Previous','上一页'],next:['Next','下一页'],page:['Page','页'],receipt:['Delivery ID','投递 ID'],attempts:['Handoff attempts','交接次数'],
