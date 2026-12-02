@@ -1,6 +1,6 @@
 # dsh-mcp-events
 
-V0.6 本地开发预览，适配 Desktop 0.2.2-rc.5。在「插件 → dsh-mcp-events → 包含的组件 → dsh-mcp-events」打开控制页。先保存连接地址和凭证名称，再发现事件，选择事件、会话、工作区及沙箱。默认仅记录事件。需要自动执行时，勾选唤醒并填写固定任务；可选择在会话缺失时创建。暂停保留游标和待办。历史分列展示投递、任务和文件验证。配置验证时，填写工作区内的文件名和报告必须包含的文字。
+V0.7 开发预览，适配 Desktop 0.2.2-rc.5。在「插件 → dsh-mcp-events → 包含的组件 → dsh-mcp-events」打开控制页。先保存连接地址和凭证名称，再发现事件，选择事件、会话、工作区及沙箱。默认仅记录事件。需要自动执行时，勾选唤醒并填写固定任务；可选择在会话缺失时创建。暂停保留游标和待办。历史分列展示投递、任务和文件验证。配置验证时，填写工作区内的文件名和报告必须包含的文字。
 
 从 0.5.0-dev.2 升至 V0.6 会更新查询索引，队列数据库继续使用 schema 4。需要回退时，请在停用插件后先备份数据库。旧版在途任务按实际发出的指令验收。观察超时后，仍在运行的宿主会话继续占用并发名额。同一工作区内写同一验证文件的任务会依次执行。
 
@@ -21,7 +21,7 @@ V0.3 验收使用 GitHub 对真实测试 Issue 的重新投递。DeepSeek Flash 
 ```powershell
 .\scripts\install.ps1
 # 已有压缩包时
-.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.6.0-dev.1.tgz
+.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.7.0-dev.1.tgz
 ```
 
 首次使用请先打开一次 Desktop，使其初始化 profile，等任务结束后完全退出再安装。默认安装到 desktop profile，初始订阅为空。要在隔离目录试装，在新的 PowerShell 中把 `DSH_HOME` 指到新目录后执行。SDK 用户可加 `-Profile sdk`。全新的独立目录优先用自动初始化的 SDK profile。
@@ -33,10 +33,24 @@ V0.3 验收使用 GitHub 对真实测试 Issue 的重新投递。DeepSeek Flash 
 3. 在 DSH 凭证库或启动宿主的环境中设置 `BRIDGE_MCP_SECRET`。要读取 Issue 正文，需为专用 Session 配置限定仓库和 Issue 编号的只读工具，并限定报告写入位置。查看[权限说明](SECURITY.md)和[真实链路验收步骤](docs/LIVE.md)。
 4. 用内置 CLI 执行 `plugin --profile desktop list dsh-mcp-events --depth 0` 核对版本。重新打开 Desktop，在插件页查看运行状态，等首次 Poll 游标建立再创建测试 Issue。检查报告中的编号和正文特有事实。
 
-可信宿主代码可通过 `ctx.get('dshMcpEvents').status()` 查看队列，用 `cancel(id)` 暂停并保留待处理事件，或用 `resume(id)` 恢复。授权条件变更需要新的规则 ID。卸载时先移除该规则，再执行 `dsh plugin --profile desktop remove dsh-mcp-events`。SQLite 历史保留在指定目录。Node 24 下运行 `npm test` 可验证可靠性。[恢复机制](docs/ARCHITECTURE.md) · [本地 Demo](docs/DEMO.md)
+可信宿主代码可通过 `ctx.get('dshMcpEvents').status()` 查看队列，用 `cancel(id)` 暂停并保留待处理事件，或用 `resume(id)` 恢复。先暂停订阅并清空在途工作，再编辑授权策略。切换事件来源或目标会话需要使用新 ID。卸载时先移除该规则，再执行 `dsh plugin --profile desktop remove dsh-mcp-events`。SQLite 历史保留在指定目录。Node 24 下运行 `npm test` 可验证可靠性。[恢复机制](docs/ARCHITECTURE.md) · [本地 Demo](docs/DEMO.md)
 
 V0.4 引入 Schema 驱动的轮询订阅、字段映射、条件过滤和事件预览。[配置说明](docs/GENERIC.md) · [三个场景示例](demo/scenarios.json)
 
 默认每条不同事件独立唤醒。需要合并时，在新订阅的「高级调度」里选择映射后的业务字段，显式开启合并并设置去抖窗口。优先级和过期时间可单独设置。事件历史可查看成员所属批次；同一批次共享一份任务回执。[调度语义和数据库升级说明](docs/SCHEDULING.md)
 
 [V0.6 可靠性实测、清理配置与复现方法](docs/V0.6-RELIABILITY.md)
+
+## 升级、回退和卸载
+
+在可信源码目录运行安装器，保留上一版安装包及其校验值。在 Desktop 暂停订阅，等在途任务结束后退出宿主，再备份该 profile 的 `cordis.patch.yml`、私有队列数据库及同目录的 SQLite 辅助文件。此次升级沿用 schema 4，已有订阅保留原 ID、游标和唤醒记录。
+
+```powershell
+.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.7.0-dev.1.tgz
+.\scripts\install.ps1 -Action Verify
+# 选用上一版可信安装包回退
+.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.6.0-dev.1.tgz
+.\scripts\install.ps1 -Action Uninstall
+```
+
+卸载会核对包和 bundle 注册均已移除，并保留 profile 覆盖配置及私有回执。卸载后重启前，仅清理或停用该插件自己的覆盖配置。恢复旧数据库也会回退游标和去重记录。如果备份后有新投递，应保留最新队列，逐项核对上游记录再恢复订阅。回退到没有鉴权复核机制的旧版时，请保持相关订阅暂停。

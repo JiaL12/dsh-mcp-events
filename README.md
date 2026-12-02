@@ -1,6 +1,6 @@
 # dsh-mcp-events
 
-V0.6 local developer preview for Desktop 0.2.2-rc.5. Open Plugins → dsh-mcp-events → Included components → dsh-mcp-events. Save a connection and credential reference, discover events, then choose a Session, workspace and sandbox. Subscriptions start in observation mode unless you explicitly authorize a wake and its task. You can authorize creation of a missing Session. Pause preserves the cursor and queued work. History tracks delivery, the native turn outcome and an optional changed-file/required-text check separately.
+V0.7 developer preview for Desktop 0.2.2-rc.5. Open Plugins → dsh-mcp-events → Included components → dsh-mcp-events. Save a connection and credential reference, discover events, then choose a Session, workspace and sandbox. Subscriptions start in observation mode unless you explicitly authorize a wake and its task. You can authorize creation of a missing Session. Pause preserves the cursor and queued work. History tracks delivery, the native turn outcome and an optional changed-file/required-text check separately.
 
 V0.6 retains schema version 4 and updates query indexes. For rollback, stop the plugin and back up the database before upgrading. In-flight jobs retain the verification instructions originally sent to the host. A running Session keeps its slot after observation times out. Jobs sharing a verification file run sequentially.
 
@@ -21,7 +21,7 @@ From the source directory, run the following in PowerShell. The script builds a 
 ```powershell
 .\scripts\install.ps1
 # With a prebuilt archive (no npm pack step)
-.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.6.0-dev.1.tgz
+.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.7.0-dev.1.tgz
 ```
 
 Open Desktop once to initialize its profile. After its tasks finish, fully quit Desktop before installing. Installation defaults to the Desktop profile and enables zero subscriptions. To trial an isolated profile, open a fresh shell, set `DSH_HOME` to a new directory and add `-Profile sdk`. The SDK profile initializes automatically. A new Desktop home needs the Desktop initialization step.
@@ -33,10 +33,24 @@ Open Desktop once to initialize its profile. After its tasks finish, fully quit 
 3. Set `BRIDGE_MCP_SECRET` in DSH's credential store or the launching process environment. For a GitHub diagnostic, pre-authorize a read-only Issue tool and a report location. Review [security](SECURITY.md) and [GitHub acceptance](docs/LIVE.md).
 4. Run the bundled CLI with `plugin --profile desktop list dsh-mcp-events --depth 0` to verify the package. Reopen Desktop and check its plugin status. The SDK supports `--profile sdk --dump-config` for composition. Initialize polling before opening the test Issue. Verify the report, its Issue number and content. Hosted sources and authenticated polling need their own credentials.
 
-Trusted host code can inspect `ctx.get('dshMcpEvents').status()`, or pause/resume a rule with `cancel(id)` and `resume(id)`. Cancellation survives restart. Change the rule ID when changing authorization. To uninstall, remove its configuration entry and use the bundled CLI to run `dsh plugin --profile desktop remove dsh-mcp-events`. The private SQLite file retains its history. See [architecture and recovery](docs/ARCHITECTURE.md) and the [local demo](docs/DEMO.md). Run `npm test` with Node 24 for regression tests.
+Trusted host code can inspect `ctx.get('dshMcpEvents').status()`, or pause/resume a rule with `cancel(id)` and `resume(id)`. Cancellation survives restart. Pause and drain a rule before editing its policy. A different event stream or Session needs a new ID. To uninstall, remove its configuration entry and use the bundled CLI to run `dsh plugin --profile desktop remove dsh-mcp-events`. The private SQLite file retains its history. See [architecture and recovery](docs/ARCHITECTURE.md) and the [local demo](docs/DEMO.md). Run `npm test` with Node 24 for regression tests.
 
 V0.4 introduced schema-based Poll arguments, filtered field mapping and event preview. [Configuration and examples](docs/GENERIC.md)
 
 [Advanced event scheduling](docs/SCHEDULING.md) covers optional grouping, quiet windows, Session priority, expiry and database upgrades.
 
 [V0.6 reliability measurements and reproduction](docs/V0.6-RELIABILITY.md)
+
+## Upgrade, rollback and removal
+
+Run the installer from a trusted checkout. Keep the previous tarball and its checksum. In Desktop, pause subscriptions and let in-flight tasks finish. Quit the host, save the profile's `cordis.patch.yml` and copy the private queue database and any SQLite sidecar files together before changing versions. Old routes load with their existing IDs, cursors and wake reservations. This preview uses queue schema 4.
+
+```powershell
+.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.7.0-dev.1.tgz
+.\scripts\install.ps1 -Action Verify
+# Select the previous trusted tarball to roll back the package
+.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.6.0-dev.1.tgz
+.\scripts\install.ps1 -Action Uninstall
+```
+
+Uninstall checks that the package and bundle registration are gone. Profile overrides and private receipts stay on disk. Disable or remove only this plugin's own overrides before restarting without it. Reverting an old database also reverts its replay protection. If any deliveries occurred after the backup, keep the current database and reconcile the affected receipts with upstream before resuming. A downgrade to a build without the authorization recheck also restores that build's behavior. Keep affected subscriptions paused.
