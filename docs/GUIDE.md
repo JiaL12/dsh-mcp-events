@@ -42,3 +42,5 @@ The experiment runner must hand a completed result to an Events server. The incl
 - **Polling with a pending event.** Read the diagnosis on the subscription row. Session directory, host sandbox root, access mode and additional writable roots have separate checks. Edit the destination directly. If there are untouched waiting events, confirm their new destination. A started or still-held handoff must finish before moving it.
 - **Multiple subscriptions.** Edit, pause and view history on each row. Drafts can remain open independently. Duplicate creates another rule with record-only permissions.
 - **Rollback.** With the plugin stopped, back up the queue database and its matching configuration before upgrading. RC2 marks the database v5 on the first destination change to preserve historical Session attribution. Restore the matching pre-change backup when returning to RC1.
+
+Choose **Delete** on the subscription row to review waiting events. Confirmation skips only events with no handoff attempt and removes the subscription. An outstanding handoff or held task blocks removal.

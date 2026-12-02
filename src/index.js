@@ -430,6 +430,18 @@ export function start(ctx, config, options = {}) {
     if (!state || disposeTask) throw Error('Unknown or inactive subscription');
     if (store.hasWork(id)) throw Error('Finish pending and held tasks before removing this subscription');
     if (!await cancel(id)) throw Error('Subscription changed; refresh before removing it');
+    if (store.hasWork(id)) throw Error('Finish pending and held tasks before removing this subscription');
+    return true;
+  }
+  function reviewRemoval(id){
+    if(disposeTask||!active.has(id))throw Error('Unknown or inactive subscription');
+    return store.reviewRemoval(id);
+  }
+  async function confirmRemoval({id,token}){
+    const view=reviewRemoval(id);
+    if(view.blocked)throw Error('removalHeld');
+    if(view.token!==token||!await cancel(id))throw Error('removalChanged');
+    store.settleRemoval(id,token);
     return true;
   }
 
@@ -524,7 +536,7 @@ export function start(ctx, config, options = {}) {
     return true;
   }
   return Object.freeze({status,cancel,resume,discover,describe,validateRoute,validateConnection,
-    testConnection,watchCatalog,describeRoute,prepareRemoval,history,overview,dryRun,receiptTarget,
+    testConnection,watchCatalog,describeRoute,prepareRemoval,reviewRemoval,confirmRemoval,history,overview,dryRun,receiptTarget,
     diagnostics:()=>supportReport(overview(),[...connections.keys()].map(id=>probes.get(id))),hostConnections:()=>nativeConnections(ctx),
     pendingDisposition:id=>pausedStore(id).pendingDisposition(id),
     discardPending:request=>pausedStore(request.id).discardPending(request),

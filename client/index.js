@@ -15,9 +15,9 @@ function boundedObject(name,limit) {
 }
 const draft = boundedObject('Draft',16000);
 const simulation = boundedObject('Simulation',256*1024);
-const inputs = {validateRoute:draft,validateConnection:draft,history:draft,discardPending:draft,receiptTarget:draft,dryRun:simulation};
+const inputs = {validateRoute:draft,validateConnection:draft,history:draft,discardPending:draft,confirmRemoval:draft,receiptTarget:draft,dryRun:simulation};
 const descriptors = [...noArgument,...Object.keys(inputs),'pause','resume','discover','describe','describeRoute',
-  'prepareRemoval','testConnection','pendingDisposition','watchCatalog'].map(method=>({
+  'prepareRemoval','reviewRemoval','testConnection','pendingDisposition','watchCatalog'].map(method=>({
   id:'dsh-mcp-events#mcpEventsControl/'+method, service:'mcpEventsControl',namespace:'mcpEventsControl',method,
   ...(method==='watchCatalog'?{mode:'stream',cancellation:{parameter:'signal'}}:{}),
   invocation:{kind:'direct'},result:codec('Result',value=>value),
@@ -580,7 +580,7 @@ function Connections({connections,routes,api,t,save,busy,ready,revision,startSub
     }catch(e){tell(e.message);}
   }
   return h('details',{className:'editor',open:expanded,onToggle:e=>expand(e.currentTarget.open)},h('summary',null,t('connections'),' · ',connections.length),
-    ...connections.map(c=>h('div',{className:'route',key:c.id},h('div',null,h('strong',null,c.id),h('div',{className:'routeMeta'},c.stdio?'stdio':c.endpoint),testResult(c),dependencies(c.id).length?h('details',null,h('summary',null,t('usedBy')+' · '+dependencies(c.id).length),h('small',null,dependencies(c.id).join(', '))):null),
+    ...connections.map(c=>h('div',{className:'route',key:c.id},h('div',null,h('strong',null,c.id),h('div',{className:'routeMeta'},c.stdio?'stdio':c.endpoint),testResult(c),dependencies(c.id).length?h('small',null,t('deleteDependents')+' '+dependencies(c.id).join(', ')):null),
       h('div',{className:'actions'},h('button',{disabled:testing||busy,onClick:()=>test(c)},t('testConnection')),
         h('button',{disabled:busy||!ready||dependencies(c.id).length>0,title:dependencies(c.id).length>0?t('connectionInUse'):undefined,onClick:()=>open(c)},t('edit')),
         h('button',{disabled:busy||!ready||dependencies(c.id).length>0,title:dependencies(c.id).length>0?t('connectionInUse'):undefined,onClick:async()=>{
@@ -655,6 +655,25 @@ function Page({form,t,api,navigate}) {
   function subscription(row) {
     const route=routes.find(r=>r.id===row.id),key='row:'+row.id;
     const paused=['blocked','cancelled'].includes(row.status);
+    const review=remove?.id===row.id?remove:null;
+    async function preview(){
+      setRemove({id:row.id,revision:state.revision,...await api.reviewRemoval(row.id)});
+    }
+    async function finish(){
+      try {
+        if(review.revision!==state.revision)throw Error('removalChanged');
+        await api.confirmRemoval({id:row.id,token:review.token});
+      }catch(error){
+        setRemove({...review,error:label(error.message)});
+        return;
+      }
+      try {
+        await save('subscriptions',routes.filter(r=>r.id!==row.id),review.revision);
+        setRemove(null);
+      }catch{
+        setRemove({...review,error:t('removalSaveFailed')});
+      }
+    }
     return h('article',{className:'subscription',key:row.id,'aria-label':row.id},
       h('div',{className:'route'},h('div',null,h('strong',null,row.id),
         h('div',{className:'routeMeta'},h('i',{className:'signal '+row.status,'aria-hidden':true}),label(row.status),' · ',route?.wake?row.sessionId:t('observe-only'))),
@@ -662,7 +681,13 @@ function Page({form,t,api,navigate}) {
           row.status==='blocked'?button('pause',()=>act(()=>api.pause(row.id))):null,
           button(paused?'resume':'pause',()=>act(async()=>{if(!await api[paused?'resume':'pause'](row.id))throw Error(t('stale'));})),
           route?button('edit',()=>openEditor(route),!ready||!!editors[key]):null,
-          button('history',()=>{pick(row.id);historyRef.current?.scrollIntoView({block:'start'});}))),
+          button('history',()=>{pick(row.id);historyRef.current?.scrollIntoView({block:'start'});}),
+          route?button('delete',()=>act(preview),!ready||!!editors[key]||!!review):null)),
+      review?h('div',{className:'diagnostic',role:'group','aria-label':t('delete')+' '+row.id},
+        h('strong',null,t('delete')+' '+row.id+'?'),
+        h('p',null,review.error||t(review.blocked?'removalHeld':review.events?'removalQueued':'removalClean').replace('{n}',String(review.events))),
+        h('div',{className:'actions'},review.blocked||review.error?button('refresh',()=>act(preview)):
+          button(review.events?'skipAndRemove':'confirm',()=>act(finish),!ready),button('cancel',()=>setRemove(null)))):null,
       row.lastError||row.waiting||row.activation||row.gaps||row.possibleGaps?h('div',{className:'diagnostic'},...[
         row.lastError&&label(row.lastError),row.waiting&&label(row.waiting),
         row.hostMode&&route&&t('modeComparison')+' · '+label(row.hostMode)+' / '+label(route.sandboxMode),
@@ -672,11 +697,7 @@ function Page({form,t,api,navigate}) {
       row.status==='cancelled'&&row.queue?.pending>0?h(PendingDisposition,{id:row.id,api,t,refresh:()=>refresh(n=>n+1)}):null,
       renderEditor(key,row),
       route?h('details',null,h('summary',null,t('moreActions')),h('div',{className:'actions'},
-        button('duplicate',()=>openEditor(route,true),!ready||!!editors[key]),
-        button(remove?.id===row.id?'confirm':'remove',()=>{
-          if(remove?.id!==row.id){setRemove({id:row.id,revision:state.revision});return;}
-          act(async()=>{await api.prepareRemoval(row.id);await save('subscriptions',routes.filter(r=>r.id!==row.id),remove.revision);setRemove(null);});
-        },!ready||!!editors[key]),remove?.id===row.id?button('cancel',()=>setRemove(null)):null)):null);
+        button('duplicate',()=>openEditor(route,true),!ready||!!editors[key]))):null);
   }
   return h('div',{className:'mcp-events'},
     h(Connections,{connections,routes,api,t,save,busy,ready:ready&&!!api,revision:state?.revision,startSubscription:c=>openEditor(null,false,[c])}),
@@ -694,6 +715,13 @@ const React = require('react');
 const h = React.createElement;
 const {useState,useEffect} = React;
 const words = {
+  deleteDependents:['To remove this connection, delete its subscriptions first:','如需移除此连接，请先删除以下订阅：'],
+  delete:['Delete','删除'],skipAndRemove:['Skip events and delete subscription','跳过并删除订阅'],
+  removalClean:['Future events will no longer be received. The connection is kept.','删除后停止接收新事件，保留连接。'],
+  removalQueued:['{n} events have never been handed to an Agent. Deleting will mark them as skipped and keep the connection.','有 {n} 条事件尚未交给 Agent。删除会把它们标记为已跳过，并保留连接。'],
+  removalHeld:['A handoff or task is still outstanding. Check event history, then refresh when it finishes.','仍有交接或任务未结束。请查看本行的事件历史，待任务结束后刷新。'],
+  removalChanged:['The queue or settings changed. Refresh to review the current events.','队列或配置已有变化，请点刷新重新核对。'],
+  removalSaveFailed:['The queue was handled and the subscription paused, but settings could not be saved. Refresh and retry deletion.','队列已处理，订阅已暂停，但配置保存失败。请刷新后重试删除。'],
   STDIO_CREDENTIAL_UNAVAILABLE:['DSH could not resolve an authorized process credential. Check its reference, then resume.','DSH 无法解析已授权的进程凭证。请检查凭证引用后恢复订阅。'],
   STDIO_CONNECTION_FAILED:['Local process connection failed. Check the executable, working directory and Events support.','本地进程连接失败，请核对可执行文件、工作目录和 Events 支持。'],
   carrier:['Connection type','连接类型'],launch_command:['Absolute executable path','可执行文件绝对路径'],launch_cwd:['Working directory (absolute path)','工作目录绝对路径'],

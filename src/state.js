@@ -255,7 +255,7 @@ export function openStore(file, workspaces = []) {
       return totals;
     },
     ...eventHistory(db),
-    ...queueDisposition(db,transaction),
+    ...queueDisposition(db,transaction,hasWork),
     nextHistoryRoute(previous) {
       return statement('SELECT id FROM subscriptions WHERE id>? ORDER BY id LIMIT 1').get(previous)?.id;
     },

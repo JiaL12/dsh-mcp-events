@@ -20,6 +20,8 @@ class Controls {
   validateConnection(connection) {return this.service.validateConnection(connection);}
   pause(id) {return this.service.cancel(id);}
   prepareRemoval(id) {return this.service.prepareRemoval(id);}
+  reviewRemoval(id) {return this.service.reviewRemoval(id);}
+  confirmRemoval(request) {return this.service.confirmRemoval(request);}
   resume(id) {return this.service.resume(id);}
   watchCatalog(id,signal) {return this.service.watchCatalog(id,signal);}
   describe(id) {return this.service.describe(id);}

@@ -8,7 +8,6 @@ import {start} from '../src/index.js';
 import {extension,validateOccurrence} from '../src/mcp.js';
 import {validOccurrence,selectedData} from '../src/event-data.js';
 import {issuePolicy} from '../src/issue.js';
-import {openStore} from '../src/state.js';
 
 test('inline legacy route discovery uses its authorized source; removal retires a drained route paused',async t=>{
   const dir=mkdtempSync(join(tmpdir(),'mcp-retire-')),workspace=join(dir,'work');mkdirSync(workspace);
@@ -30,9 +29,16 @@ test('inline legacy route discovery uses its authorized source; removal retires 
   for(let i=0;i<100&&!ctl.status().subscriptions[0].queue.pending;i++)await sleep(10);
   await assert.rejects(ctl.prepareRemoval('legacy'),/pending and held/);
   assert.equal(ctl.status().subscriptions[0].queue.pending,1);
+  const preview=ctl.reviewRemoval('legacy');
+  assert.equal(preview.events,1);
+  assert.equal(preview.blocked,false);
+  assert.notEqual(ctl.overview()[0].status,'cancelled');
+  await assert.rejects(ctl.confirmRemoval({id:'legacy',token:'stale'}),/removalChanged/);
+  assert.equal(ctl.status().subscriptions[0].queue.pending,1);
+  assert(await ctl.confirmRemoval({id:'legacy',token:preview.token}));
+  assert.equal(ctl.overview()[0].status,'cancelled');
+  assert.equal((await ctl.history({id:'legacy'})).rows[0].reason,'operator-discarded');
   await ctl.dispose();
-  const db=openStore(cfg.statePath);
-  try {db.finish('legacy',db.next('legacy').key,'rejected','test-terminal');}finally{db.close();}
   ctl=start(ctx,cfg,opts);
   assert(await ctl.prepareRemoval('legacy'));assert.equal(ctl.status().subscriptions[0].status,'cancelled');
   await ctl.dispose();ctl=start(ctx,{...cfg,subscriptions:[]},opts);

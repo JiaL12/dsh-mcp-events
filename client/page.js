@@ -2,6 +2,13 @@ const React = require('react');
 const h = React.createElement;
 const {useState,useEffect} = React;
 const words = {
+  deleteDependents:['To remove this connection, delete its subscriptions first:','如需移除此连接，请先删除以下订阅：'],
+  delete:['Delete','删除'],skipAndRemove:['Skip events and delete subscription','跳过并删除订阅'],
+  removalClean:['Future events will no longer be received. The connection is kept.','删除后停止接收新事件，保留连接。'],
+  removalQueued:['{n} events have never been handed to an Agent. Deleting will mark them as skipped and keep the connection.','有 {n} 条事件尚未交给 Agent。删除会把它们标记为已跳过，并保留连接。'],
+  removalHeld:['A handoff or task is still outstanding. Check event history, then refresh when it finishes.','仍有交接或任务未结束。请查看本行的事件历史，待任务结束后刷新。'],
+  removalChanged:['The queue or settings changed. Refresh to review the current events.','队列或配置已有变化，请点刷新重新核对。'],
+  removalSaveFailed:['The queue was handled and the subscription paused, but settings could not be saved. Refresh and retry deletion.','队列已处理，订阅已暂停，但配置保存失败。请刷新后重试删除。'],
   STDIO_CREDENTIAL_UNAVAILABLE:['DSH could not resolve an authorized process credential. Check its reference, then resume.','DSH 无法解析已授权的进程凭证。请检查凭证引用后恢复订阅。'],
   STDIO_CONNECTION_FAILED:['Local process connection failed. Check the executable, working directory and Events support.','本地进程连接失败，请核对可执行文件、工作目录和 Events 支持。'],
   carrier:['Connection type','连接类型'],launch_command:['Absolute executable path','可执行文件绝对路径'],launch_cwd:['Working directory (absolute path)','工作目录绝对路径'],

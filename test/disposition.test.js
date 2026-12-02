@@ -37,6 +37,11 @@ test('disposing a paused backlog preserves attempts, held unknowns, membership, 
   assert.throws(()=>f.db.pendingDisposition('build'),/Pause/);
   f.db.setEnabled('build',false);f.db.setEnabled('other',false);
   const before=f.db.history('build');
+  const removal=f.db.reviewRemoval('build');
+  assert.equal(removal.events,3);
+  assert.equal(removal.blocked,true);
+  assert.throws(()=>f.db.settleRemoval('build',removal.token),/removalHeld/);
+  assert.equal(f.db.summary('build').pending,3);
   const unknown=before.filter(row=>row.task==='unknown');
   assert.equal(unknown.length,2);
   for (const row of unknown) {

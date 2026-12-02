@@ -14,9 +14,9 @@ function boundedObject(name,limit) {
 }
 const draft = boundedObject('Draft',16000);
 const simulation = boundedObject('Simulation',256*1024);
-const inputs = {validateRoute:draft,validateConnection:draft,history:draft,discardPending:draft,receiptTarget:draft,dryRun:simulation};
+const inputs = {validateRoute:draft,validateConnection:draft,history:draft,discardPending:draft,confirmRemoval:draft,receiptTarget:draft,dryRun:simulation};
 export const descriptors = [...noArgument,...Object.keys(inputs),'pause','resume','discover','describe','describeRoute',
-  'prepareRemoval','testConnection','pendingDisposition','watchCatalog'].map(method=>({
+  'prepareRemoval','reviewRemoval','testConnection','pendingDisposition','watchCatalog'].map(method=>({
   id:'dsh-mcp-events#mcpEventsControl/'+method, service:'mcpEventsControl',namespace:'mcpEventsControl',method,
   ...(method==='watchCatalog'?{mode:'stream',cancellation:{parameter:'signal'}}:{}),
   invocation:{kind:'direct'},result:codec('Result',value=>value),

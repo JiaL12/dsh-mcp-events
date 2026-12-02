@@ -55,7 +55,7 @@ function Connections({connections,routes,api,t,save,busy,ready,revision,startSub
     }catch(e){tell(e.message);}
   }
   return h('details',{className:'editor',open:expanded,onToggle:e=>expand(e.currentTarget.open)},h('summary',null,t('connections'),' · ',connections.length),
-    ...connections.map(c=>h('div',{className:'route',key:c.id},h('div',null,h('strong',null,c.id),h('div',{className:'routeMeta'},c.stdio?'stdio':c.endpoint),testResult(c),dependencies(c.id).length?h('details',null,h('summary',null,t('usedBy')+' · '+dependencies(c.id).length),h('small',null,dependencies(c.id).join(', '))):null),
+    ...connections.map(c=>h('div',{className:'route',key:c.id},h('div',null,h('strong',null,c.id),h('div',{className:'routeMeta'},c.stdio?'stdio':c.endpoint),testResult(c),dependencies(c.id).length?h('small',null,t('deleteDependents')+' '+dependencies(c.id).join(', ')):null),
       h('div',{className:'actions'},h('button',{disabled:testing||busy,onClick:()=>test(c)},t('testConnection')),
         h('button',{disabled:busy||!ready||dependencies(c.id).length>0,title:dependencies(c.id).length>0?t('connectionInUse'):undefined,onClick:()=>open(c)},t('edit')),
         h('button',{disabled:busy||!ready||dependencies(c.id).length>0,title:dependencies(c.id).length>0?t('connectionInUse'):undefined,onClick:async()=>{
@@ -130,6 +130,25 @@ function Page({form,t,api,navigate}) {
   function subscription(row) {
     const route=routes.find(r=>r.id===row.id),key='row:'+row.id;
     const paused=['blocked','cancelled'].includes(row.status);
+    const review=remove?.id===row.id?remove:null;
+    async function preview(){
+      setRemove({id:row.id,revision:state.revision,...await api.reviewRemoval(row.id)});
+    }
+    async function finish(){
+      try {
+        if(review.revision!==state.revision)throw Error('removalChanged');
+        await api.confirmRemoval({id:row.id,token:review.token});
+      }catch(error){
+        setRemove({...review,error:label(error.message)});
+        return;
+      }
+      try {
+        await save('subscriptions',routes.filter(r=>r.id!==row.id),review.revision);
+        setRemove(null);
+      }catch{
+        setRemove({...review,error:t('removalSaveFailed')});
+      }
+    }
     return h('article',{className:'subscription',key:row.id,'aria-label':row.id},
       h('div',{className:'route'},h('div',null,h('strong',null,row.id),
         h('div',{className:'routeMeta'},h('i',{className:'signal '+row.status,'aria-hidden':true}),label(row.status),' · ',route?.wake?row.sessionId:t('observe-only'))),
@@ -137,7 +156,13 @@ function Page({form,t,api,navigate}) {
           row.status==='blocked'?button('pause',()=>act(()=>api.pause(row.id))):null,
           button(paused?'resume':'pause',()=>act(async()=>{if(!await api[paused?'resume':'pause'](row.id))throw Error(t('stale'));})),
           route?button('edit',()=>openEditor(route),!ready||!!editors[key]):null,
-          button('history',()=>{pick(row.id);historyRef.current?.scrollIntoView({block:'start'});}))),
+          button('history',()=>{pick(row.id);historyRef.current?.scrollIntoView({block:'start'});}),
+          route?button('delete',()=>act(preview),!ready||!!editors[key]||!!review):null)),
+      review?h('div',{className:'diagnostic',role:'group','aria-label':t('delete')+' '+row.id},
+        h('strong',null,t('delete')+' '+row.id+'?'),
+        h('p',null,review.error||t(review.blocked?'removalHeld':review.events?'removalQueued':'removalClean').replace('{n}',String(review.events))),
+        h('div',{className:'actions'},review.blocked||review.error?button('refresh',()=>act(preview)):
+          button(review.events?'skipAndRemove':'confirm',()=>act(finish),!ready),button('cancel',()=>setRemove(null)))):null,
       row.lastError||row.waiting||row.activation||row.gaps||row.possibleGaps?h('div',{className:'diagnostic'},...[
         row.lastError&&label(row.lastError),row.waiting&&label(row.waiting),
         row.hostMode&&route&&t('modeComparison')+' · '+label(row.hostMode)+' / '+label(route.sandboxMode),
@@ -147,11 +172,7 @@ function Page({form,t,api,navigate}) {
       row.status==='cancelled'&&row.queue?.pending>0?h(PendingDisposition,{id:row.id,api,t,refresh:()=>refresh(n=>n+1)}):null,
       renderEditor(key,row),
       route?h('details',null,h('summary',null,t('moreActions')),h('div',{className:'actions'},
-        button('duplicate',()=>openEditor(route,true),!ready||!!editors[key]),
-        button(remove?.id===row.id?'confirm':'remove',()=>{
-          if(remove?.id!==row.id){setRemove({id:row.id,revision:state.revision});return;}
-          act(async()=>{await api.prepareRemoval(row.id);await save('subscriptions',routes.filter(r=>r.id!==row.id),remove.revision);setRemove(null);});
-        },!ready||!!editors[key]),remove?.id===row.id?button('cancel',()=>setRemove(null)):null)):null);
+        button('duplicate',()=>openEditor(route,true),!ready||!!editors[key]))):null);
   }
   return h('div',{className:'mcp-events'},
     h(Connections,{connections,routes,api,t,save,busy,ready:ready&&!!api,revision:state?.revision,startSubscription:c=>openEditor(null,false,[c])}),
