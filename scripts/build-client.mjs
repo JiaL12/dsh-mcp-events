@@ -6,4 +6,9 @@ const shared = ['src/wire.js','src/issue.js','src/event-data.js','src/projection
 const scenarios = 'const scenarioPresets = '+JSON.stringify(JSON.parse(read('demo/scenarios.json')))+';';
 const modules = ['client/arguments.js','client/editor.js','client/history.js','client/manager.js','client/page.js'].map(read);
 const source = [...shared,scenarios,...modules].join('\n');
-writeFileSync(file('client/index.js'), 'window.__ModuleLoader__.load({id:"dsh-mcp-events",factory(require){\n'+source+'\n}});\n');
+const bundle = 'window.__ModuleLoader__.load({id:"dsh-mcp-events",factory(require){\n'+source+'\n}});\n';
+if (process.argv.includes('--check')) {
+  if (read('client/index.js') !== bundle) throw Error('Rebuild the Desktop bundle with npm run build:client');
+} else {
+  writeFileSync(file('client/index.js'), bundle);
+}

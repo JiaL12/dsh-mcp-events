@@ -15,10 +15,6 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
-      - run: npm run build:client
-      - name: Verify the packaged Desktop bundle matches its sources
-        run: git diff --exit-code -- client/index.js
-      - run: node --check client/index.js
       - run: npm test
       - run: npm pack --ignore-scripts --dry-run
 

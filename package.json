@@ -46,6 +46,7 @@
     }
   },
   "scripts": {
+    "pretest": "node scripts/build-client.mjs --check && node --check client/index.js",
     "test": "node --test test/*.test.js",
     "build:client": "node scripts/build-client.mjs"
   },
