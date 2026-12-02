@@ -194,10 +194,12 @@ function RouteEditor({source,copy,connections,initialConnection,api,t,commit,clo
     patch({createSession:kind==='dedicated',sessionId:kind==='dedicated'?'events-'+suffix:'',workspace:'',sandboxMode:'read-only'});
   }
   const missing=(draft.wake?[['sessionId','session'],['workspace','workspace'],['instruction','template']]:[]).filter(([k])=>!draft[k]?.trim());
-  return h('fieldset',{className:'formBody',disabled:busy},
+  return h('fieldset',{className:'formBody ruleEditor',disabled:busy},
     h('div',{className:'heading'},h('h4',null,t(fixed?'edit':copy?'duplicate':'add')),action('cancel',close)),
     fixed?h('p',{className:'muted'},t('editHint')):null,
     copy&&!draft.wake?h('p',{className:'muted'},t('copyWakeHint')):null,
+    h('div',{className:'editorColumns'},h('div',{className:'sourceFields'},
+    h('h5',null,t('trigger')),
     h('div',{className:'fields'},
       h('label',null,t('connection'),h('select',{disabled:fixed,value:draft.connection??'',onChange:e=>{selectEvent('');patch({connection:e.target.value});}},h('option',{value:''},source?.endpoint??t('select')),...connections.map(c=>h('option',{key:c.id},c.id)))),
       fixed?input('id','id',{disabled:true}):null),
@@ -219,11 +221,9 @@ function RouteEditor({source,copy,connections,initialConnection,api,t,commit,clo
       draft.event==='github.issues'?h('label',null,t('project'),h('input',{value:draft.issue?.repository??'',disabled:fixed,onChange:e=>patch({issue:{...draft.issue,repository:e.target.value}})})):null,
       !(draft.event==='github.issues'&&draft.issue)?h(SubscriptionArguments,{schema:descriptor.inputSchema,text:argsText,setText:v=>{setArgs(v);setPreview('');},disabled:fixed,t}):null,
       filterText?h('small',null,t('activeFilters')+' · '+filterText):null,
-      h('details',{className:'editor'},h('summary',null,t('inputFields')),h('pre',null,JSON.stringify(descriptor.inputSchema,null,2))),
-      h('details',{className:'editor'},h('summary',null,t('mapping')),
-        h('label',{className:'check'},h('input',{type:'checkbox',checked:!!draft.projection,onChange:e=>patch({projection:e.target.checked?{fields:{},where:[]}:undefined})}),t('customMapping')),
-        draft.projection?h(ProjectionEditor,{projection:draft.projection,schema:descriptor.payloadSchema,update:v=>patch({projection:v}),t}):null),
-      h('fieldset',{className:'formBody'},h('legend',null,t('eventAction')),h('div',{className:'actions'},
+      ):null),
+    validSchema?h('div',{className:'actionFields'},
+      h('fieldset',{className:'formBody'},h('legend',null,t('eventAction')),h('div',{className:'actions modeChoice'},
         ...[false,true].map(wake=>h('label',{key:String(wake),className:'check'},
           h('input',{type:'radio',name:actionGroup,checked:Boolean(draft.wake)===wake,onChange:()=>patch({wake,sandboxMode:draft.sandboxMode??'read-only'})}),t(wake?'wake':'observe-only'))))),
       !draft.wake?h('small',null,t('recordHint')):h(React.Fragment,null,
@@ -245,6 +245,14 @@ function RouteEditor({source,copy,connections,initialConnection,api,t,commit,clo
       (draft.verify?.file||writingPreset)&&draft.sandboxMode==='read-only'?h('p',{role:'status'},t('readOnlyReport')):null,
       h('label',null,t('template'),h('textarea',{rows:3,maxLength:2000,value:draft.instruction??'',onChange:e=>patch({instruction:e.target.value})}))),
       draft.sessionId&&draft.wake&&!session&&!draft.createSession?h('small',null,t('missingSessionHint')):null,
+      ):null),
+    validSchema?h(React.Fragment,null,
+      h('details',{className:'editor'},h('summary',null,t('fieldSettings')),
+        !(draft.event==='github.issues'&&draft.issue)?h('label',null,t('filter'),h('textarea',{rows:3,value:argsText,disabled:fixed,onChange:e=>{setArgs(e.target.value);setPreview('');}})):null,
+      h('details',{className:'editor'},h('summary',null,t('inputFields')),h('pre',null,JSON.stringify(descriptor.inputSchema,null,2))),
+      h('details',{className:'editor'},h('summary',null,t('mapping')),
+        h('label',{className:'check'},h('input',{type:'checkbox',checked:!!draft.projection,onChange:e=>patch({projection:e.target.checked?{fields:{},where:[]}:undefined})}),t('customMapping')),
+        draft.projection?h(ProjectionEditor,{projection:draft.projection,schema:descriptor.payloadSchema,update:v=>patch({projection:v}),t}):null)),
       h('details',{className:'editor'},h('summary',null,t('advancedOptions')),
         !fixed?input('id','id',{maxLength:128,placeholder:generatedId}):null,
         h('div',{className:'fields'},h('label',null,t('transport'),h('select',{value:draft.transport??'auto',onChange:e=>patch({transport:e.target.value})},...['auto',...descriptor.delivery].map(v=>h('option',{key:v},v)))),
@@ -266,5 +274,5 @@ function RouteEditor({source,copy,connections,initialConnection,api,t,commit,clo
       needsPause?h('p',null,t('pauseToEdit'),' ',action('pauseHere',pause,['cancelling','resuming'].includes(row?.status))):null,
       missing.length?h('p',null,t('missingFields')+' · '+missing.map(([,label])=>t(label)).join(' · ')):null,
       pending?h('label',{className:'check'},h('input',{type:'checkbox',checked:approved===signature,onChange:e=>approve(e.target.checked?signature:'')}),t('movePending')+' ('+row.queue.pending+')'):null,
-      action('save',async()=>{try{await commit(assemble());}catch(e){setError(Object.hasOwn(words,e.message)?t(e.message):e.message);}},needsPause||(draft.wake&&!!conflict)||(pending&&approved!==signature)||missing.length>0)):null);
+      h('div',{className:'editorFooter'},action('cancel',close),action('save',async()=>{try{await commit(assemble());}catch(e){setError(Object.hasOwn(words,e.message)?t(e.message):e.message);}},needsPause||(draft.wake&&!!conflict)||(pending&&approved!==signature)||missing.length>0))):null);
 }

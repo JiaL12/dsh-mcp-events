@@ -31,7 +31,7 @@ V0.3 was tested by requesting a real GitHub redelivery of the opened event for a
 If the Desktop CLI is already on your PATH and you have downloaded the candidate tarball, first initialize and quit Desktop as described below. Run the two commands from the download directory.
 
 ```powershell
-dsh plugin --profile desktop add .\dsh-mcp-events-1.0.0-rc.4.tgz --ignore-scripts
+dsh plugin --profile desktop add .\dsh-mcp-events-1.0.0-rc.5.tgz --ignore-scripts
 dsh plugin --profile desktop list dsh-mcp-events --depth 0
 ```
 
@@ -40,7 +40,7 @@ From the source directory, run the following in PowerShell. The script builds a 
 ```powershell
 .\scripts\install.ps1
 # With a prebuilt archive (no npm pack step)
-.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-1.0.0-rc.4.tgz
+.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-1.0.0-rc.5.tgz
 ```
 
 Open Desktop once to initialize its profile. In the welcome window you can open the API-key setup and choose to configure it later. Recording events and running a Dry Run work before a model is configured. After its tasks finish, fully quit Desktop before installing. Installation defaults to the Desktop profile and enables zero subscriptions. To trial an isolated profile, open a fresh shell, set `DSH_HOME` to a new directory and add `-Profile sdk`. The SDK profile initializes automatically. A new Desktop home needs the Desktop initialization step.
@@ -67,7 +67,7 @@ V0.4 introduced schema-based Poll arguments, filtered field mapping and event pr
 Run the installer from a trusted checkout. Keep the previous tarball and its checksum. In Desktop, pause subscriptions and let in-flight tasks finish. Quit the host, save the profile's `cordis.patch.yml` and copy the private queue database and any SQLite sidecar files together before changing versions. Old routes load with their existing IDs, cursors and wake reservations. RC2 marks the queue as schema 5 when an existing destination is first changed. RC1 can read the pre-change schema 4 backup.
 
 ```powershell
-.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-1.0.0-rc.4.tgz
+.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-1.0.0-rc.5.tgz
 .\scripts\install.ps1 -Action Verify
 # Select the previous trusted tarball to roll back the package
 .\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.9.0-dev.1.tgz

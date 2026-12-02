@@ -2,11 +2,12 @@ const React = require('react');
 const h = React.createElement;
 const {useState,useEffect} = React;
 const words = {
+  trigger:['Trigger conditions','触发条件'],fieldSettings:['Fields and filters','字段与筛选'],
   subscribeHere:['Subscribe to this connection','用此连接新建订阅'],pickSource:['Choose the service that should send these events.','请选择要接收哪个服务的事件。'],
   catalogUnavailable:['Could not read the event catalog for','暂时无法读取这个连接的事件目录：'],retryCatalog:['Retry discovery','重新读取目录'],
   technical:['Technical details','技术详情'],savedRule:['Saved subscription settings','已保存的订阅设置'],
   savedRuleHint:['Editing requires the current event schema. You can still use the subscription’s row actions.','修改规则需要重新读取事件结构。仍可在订阅行查看历史、暂停或删除。'],
-  eventAction:['When an event arrives','收到事件后做什么？'],targetMethod:['Which Session should handle it?','交给哪个会话？'],
+  eventAction:['Event handling','处理方式'],targetMethod:['Session selection','会话选择'],
   'target-existing':['Use an existing Session','使用已有会话'],'target-dedicated':['Create a dedicated Session on first delivery','首次投递时创建专用会话'],'target-manual':['Advanced: enter an existing Session ID','高级：手填已有会话 ID'],
   hostPermission:['Session permissions','宿主会话权限'],checkedAtDelivery:['Checked at delivery','投递时核对'],
   'task-github.issues':['Read the referenced issue and prepare a diagnostic summary. Do not post a reply.','读取对应 Issue，整理诊断摘要。不发布回复。'],
@@ -141,6 +142,55 @@ const css = `
 .mcp-events dl{display:grid;grid-template-columns:max-content minmax(8rem,1fr);gap:.2rem .6rem;margin:.5rem 0}.mcp-events dt{color:var(--dsw-alias-label-secondary,GrayText)}.mcp-events dd{margin:0;overflow-wrap:anywhere}
 .mcp-events .diagnostic{border-inline-start:2px solid var(--dsw-alias-border-l2,GrayText);padding-inline-start:.65rem}.mcp-events .diagnostic p{margin:0}.mcp-events fieldset:disabled{opacity:.7}
 .mcp-events .subscription{padding:8px 0 12px;border-bottom:1px solid var(--dsw-alias-border-l2,GrayText)}.mcp-events .subscription>details>summary{font-size:.88em;font-weight:400}.mcp-events .subscription>.formBody{border-inline-start:2px solid var(--dsw-alias-border-l2,GrayText);padding-inline-start:12px}
+
+.mcp-events{container-type:inline-size;--line:var(--dsw-alias-border-l2,color-mix(in srgb,currentColor 17%,transparent));--accent:var(--dsw-alias-brand-primary,#526acb);--wash:color-mix(in srgb,currentColor 4%,transparent)}
+.mcp-events .ruleDesk{display:grid;gap:20px;min-width:0}
+.mcp-events .ruleList,.mcp-events .historyPane{min-width:0}
+.mcp-events .ruleList>.heading,.mcp-events .historyHeading{min-height:42px;align-content:center;margin-bottom:12px}
+.mcp-events .heading h4,.mcp-events .historyHeading h4{font-size:1.16em;margin:0;line-height:1.3}
+.mcp-events .historyHeading small{display:block;overflow-wrap:anywhere}
+.mcp-events .heading .actions{margin:0}
+.mcp-events .subscription{padding:13px 12px;border-inline-start:3px solid transparent}
+.mcp-events .subscription.current{border-inline-start-color:var(--accent);background:var(--wash)}
+.mcp-events .ruleTop,.mcp-events .ruleContext,.mcp-events .receiptOutcome{display:flex;align-items:baseline;gap:6px 14px;flex-wrap:wrap;overflow-wrap:anywhere}
+.mcp-events .ruleTop{justify-content:space-between}.mcp-events .ruleTop strong{min-width:0}
+.mcp-events .ruleContext,.mcp-events .receiptOutcome,.mcp-events .receivedAt{font-size:.85em;color:var(--dsw-alias-label-secondary,inherit)}
+.mcp-events .subscription>.actions{margin:7px 0 0;gap:2px 7px}
+.mcp-events .subscription>.actions button,.mcp-events .op-refresh{border:0;padding:4px 5px;font-size:.9em}
+.mcp-events .subscription>.actions .op-delete{margin-inline-start:auto;color:var(--dsw-alias-label-secondary,inherit)}
+.mcp-events .subscription>.actions .op-delete:hover{color:var(--dsw-alias-danger,#b64239)}
+.mcp-events .op-add,.mcp-events .editorFooter button:last-child{background:var(--dsw-alias-label-primary,CanvasText);color:var(--dsw-alias-bg-base,Canvas);border-color:transparent;font-weight:600;padding-inline:14px}
+.mcp-events .op-add:hover:enabled,.mcp-events .editorFooter button:last-child:hover:enabled{background:var(--dsw-alias-label-primary,CanvasText);opacity:.85}
+.mcp-events .historyPane form{display:grid;grid-template-columns:minmax(5rem,1fr) auto auto;gap:5px}
+.mcp-events .receiptList{list-style:none;padding:0;margin:0}
+.mcp-events .receiptList li{padding:12px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.mcp-events .receiptList summary{margin:2px 0;font-weight:600}
+.mcp-events .receivedAt{font-variant-numeric:tabular-nums}
+.mcp-events .ruleEditor,.mcp-events .subscription>.ruleEditor{background:var(--dsw-alias-bg-base,Canvas);border:1px solid var(--line);border-radius:8px;padding:16px;min-width:0}
+.mcp-events .editorColumns{display:grid;gap:18px;margin:16px 0;min-width:0}
+.mcp-events .editorColumns>div{min-width:0}
+.mcp-events .editorColumns .sourceFields>.fields{grid-template-columns:1fr}
+.mcp-events .editorColumns h5,.mcp-events .editorColumns legend{font:inherit;font-weight:650;margin:0 0 8px;padding:0}
+.mcp-events .modeChoice{gap:0;margin:4px 0 10px;align-items:stretch}
+.mcp-events .modeChoice label{padding:5px 9px;border:1px solid var(--line);cursor:pointer}
+.mcp-events .modeChoice label:has(:checked){border-color:var(--accent);background:var(--wash)}
+.mcp-events .actionFields>label,.mcp-events .actionFields>small{display:block;margin:8px 0}
+.mcp-events .actionFields>label>select,.mcp-events .actionFields>label>textarea{display:block;width:100%;margin-top:4px}
+.mcp-events .editorFooter{display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--line);padding-top:12px}
+@container (min-width:48rem){
+  .mcp-events .ruleDesk.split{grid-template-columns:minmax(0,.95fr) minmax(0,1.05fr)}
+  .mcp-events .ruleDesk.split>.historyPane{border-inline-start:1px solid var(--line);padding-inline-start:20px}
+  .mcp-events .editorColumns:has(.actionFields){grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .mcp-events .actionFields{border-inline-start:1px solid var(--line);padding-inline-start:18px}
+}
+@container (max-width:47.99rem){
+  .mcp-events .actionFields{border-top:1px solid var(--line);padding-top:14px}
+}
+@container (max-width:26rem){
+  .mcp-events .historyPane form{grid-template-columns:minmax(0,1fr) auto}
+  .mcp-events .historyPane form select{grid-column:1/-1}
+  .mcp-events .ruleEditor,.mcp-events .subscription>.ruleEditor{padding:10px}
+}
 `;
 
 return {name:'dsh-mcp-events-settings',inject:['slots','locale','remote'],async apply(ctx){

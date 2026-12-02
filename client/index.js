@@ -240,7 +240,7 @@ function SubscriptionArguments({schema,text,setText,disabled,t}) {
     if(value===undefined)delete parent[keys.at(-1)];else parent[keys.at(-1)]=value;
     setText(JSON.stringify(next,null,2));
   }
-  return h('div',null,h('div',{className:'fields'},...leaves(schema).map(({path,type,field})=>{
+  return h('div',{className:'fields'},...leaves(schema).map(({path,type,field})=>{
     const value=path.split('.').reduce((o,k)=>o?.[k],data);
     if(type==='array'||type==='null')return null;
     const select=field.enum??(type==='boolean'?[true,false]:null);
@@ -248,7 +248,7 @@ function SubscriptionArguments({schema,text,setText,disabled,t}) {
       select?h('select',{disabled:disabled||!data,value:value===undefined?'':JSON.stringify(value),onChange:e=>setValue(path,e.target.value?JSON.parse(e.target.value):undefined)},
         h('option',{value:''},t('select')),...select.map(v=>h('option',{key:JSON.stringify(v),value:JSON.stringify(v)},String(v)))):
       h('input',{disabled:disabled||!data,type:['integer','number'].includes(type)?'number':'text',value:value??'',onChange:e=>setValue(path,e.target.value===''?undefined:type==='string'?e.target.value:Number(e.target.value))}));
-  })),h('details',{className:'editor'},h('summary',null,t('filter')),h('textarea',{'aria-label':t('filter'),rows:3,value:text,disabled,onChange:e=>setText(e.target.value)})));
+  }));
 }
 
 // Stored drafts mirror the operator's configuration so editing one field preserves unrelated controls.
@@ -447,10 +447,12 @@ function RouteEditor({source,copy,connections,initialConnection,api,t,commit,clo
     patch({createSession:kind==='dedicated',sessionId:kind==='dedicated'?'events-'+suffix:'',workspace:'',sandboxMode:'read-only'});
   }
   const missing=(draft.wake?[['sessionId','session'],['workspace','workspace'],['instruction','template']]:[]).filter(([k])=>!draft[k]?.trim());
-  return h('fieldset',{className:'formBody',disabled:busy},
+  return h('fieldset',{className:'formBody ruleEditor',disabled:busy},
     h('div',{className:'heading'},h('h4',null,t(fixed?'edit':copy?'duplicate':'add')),action('cancel',close)),
     fixed?h('p',{className:'muted'},t('editHint')):null,
     copy&&!draft.wake?h('p',{className:'muted'},t('copyWakeHint')):null,
+    h('div',{className:'editorColumns'},h('div',{className:'sourceFields'},
+    h('h5',null,t('trigger')),
     h('div',{className:'fields'},
       h('label',null,t('connection'),h('select',{disabled:fixed,value:draft.connection??'',onChange:e=>{selectEvent('');patch({connection:e.target.value});}},h('option',{value:''},source?.endpoint??t('select')),...connections.map(c=>h('option',{key:c.id},c.id)))),
       fixed?input('id','id',{disabled:true}):null),
@@ -472,11 +474,9 @@ function RouteEditor({source,copy,connections,initialConnection,api,t,commit,clo
       draft.event==='github.issues'?h('label',null,t('project'),h('input',{value:draft.issue?.repository??'',disabled:fixed,onChange:e=>patch({issue:{...draft.issue,repository:e.target.value}})})):null,
       !(draft.event==='github.issues'&&draft.issue)?h(SubscriptionArguments,{schema:descriptor.inputSchema,text:argsText,setText:v=>{setArgs(v);setPreview('');},disabled:fixed,t}):null,
       filterText?h('small',null,t('activeFilters')+' · '+filterText):null,
-      h('details',{className:'editor'},h('summary',null,t('inputFields')),h('pre',null,JSON.stringify(descriptor.inputSchema,null,2))),
-      h('details',{className:'editor'},h('summary',null,t('mapping')),
-        h('label',{className:'check'},h('input',{type:'checkbox',checked:!!draft.projection,onChange:e=>patch({projection:e.target.checked?{fields:{},where:[]}:undefined})}),t('customMapping')),
-        draft.projection?h(ProjectionEditor,{projection:draft.projection,schema:descriptor.payloadSchema,update:v=>patch({projection:v}),t}):null),
-      h('fieldset',{className:'formBody'},h('legend',null,t('eventAction')),h('div',{className:'actions'},
+      ):null),
+    validSchema?h('div',{className:'actionFields'},
+      h('fieldset',{className:'formBody'},h('legend',null,t('eventAction')),h('div',{className:'actions modeChoice'},
         ...[false,true].map(wake=>h('label',{key:String(wake),className:'check'},
           h('input',{type:'radio',name:actionGroup,checked:Boolean(draft.wake)===wake,onChange:()=>patch({wake,sandboxMode:draft.sandboxMode??'read-only'})}),t(wake?'wake':'observe-only'))))),
       !draft.wake?h('small',null,t('recordHint')):h(React.Fragment,null,
@@ -498,6 +498,14 @@ function RouteEditor({source,copy,connections,initialConnection,api,t,commit,clo
       (draft.verify?.file||writingPreset)&&draft.sandboxMode==='read-only'?h('p',{role:'status'},t('readOnlyReport')):null,
       h('label',null,t('template'),h('textarea',{rows:3,maxLength:2000,value:draft.instruction??'',onChange:e=>patch({instruction:e.target.value})}))),
       draft.sessionId&&draft.wake&&!session&&!draft.createSession?h('small',null,t('missingSessionHint')):null,
+      ):null),
+    validSchema?h(React.Fragment,null,
+      h('details',{className:'editor'},h('summary',null,t('fieldSettings')),
+        !(draft.event==='github.issues'&&draft.issue)?h('label',null,t('filter'),h('textarea',{rows:3,value:argsText,disabled:fixed,onChange:e=>{setArgs(e.target.value);setPreview('');}})):null,
+      h('details',{className:'editor'},h('summary',null,t('inputFields')),h('pre',null,JSON.stringify(descriptor.inputSchema,null,2))),
+      h('details',{className:'editor'},h('summary',null,t('mapping')),
+        h('label',{className:'check'},h('input',{type:'checkbox',checked:!!draft.projection,onChange:e=>patch({projection:e.target.checked?{fields:{},where:[]}:undefined})}),t('customMapping')),
+        draft.projection?h(ProjectionEditor,{projection:draft.projection,schema:descriptor.payloadSchema,update:v=>patch({projection:v}),t}):null)),
       h('details',{className:'editor'},h('summary',null,t('advancedOptions')),
         !fixed?input('id','id',{maxLength:128,placeholder:generatedId}):null,
         h('div',{className:'fields'},h('label',null,t('transport'),h('select',{value:draft.transport??'auto',onChange:e=>patch({transport:e.target.value})},...['auto',...descriptor.delivery].map(v=>h('option',{key:v},v)))),
@@ -519,7 +527,7 @@ function RouteEditor({source,copy,connections,initialConnection,api,t,commit,clo
       needsPause?h('p',null,t('pauseToEdit'),' ',action('pauseHere',pause,['cancelling','resuming'].includes(row?.status))):null,
       missing.length?h('p',null,t('missingFields')+' · '+missing.map(([,label])=>t(label)).join(' · ')):null,
       pending?h('label',{className:'check'},h('input',{type:'checkbox',checked:approved===signature,onChange:e=>approve(e.target.checked?signature:'')}),t('movePending')+' ('+row.queue.pending+')'):null,
-      action('save',async()=>{try{await commit(assemble());}catch(e){setError(Object.hasOwn(words,e.message)?t(e.message):e.message);}},needsPause||(draft.wake&&!!conflict)||(pending&&approved!==signature)||missing.length>0)):null);
+      h('div',{className:'editorFooter'},action('cancel',close),action('save',async()=>{try{await commit(assemble());}catch(e){setError(Object.hasOwn(words,e.message)?t(e.message):e.message);}},needsPause||(draft.wake&&!!conflict)||(pending&&approved!==signature)||missing.length>0))):null);
 }
 
 // Summaries use only scalar values stored with this receipt, even if the rule has since changed.
@@ -563,15 +571,19 @@ function EventHistory({id,title,api,t,epoch,navigate}) {
       row.task==='unknown'||row.reason==='handoff-unconfirmed'?h('p',{className:'diagnostic'},t('unknownHelp')):null,h('strong',null,t('eventFields')),data==null?h('p',null,t('pruned')):h('pre',null,JSON.stringify(data,null,2)),
       h('details',null,h('summary',null,t('technical')),h('dl',null,...fields.map(([key,value])=>h(React.Fragment,{key},h('dt',null,t(key)),h('dd',null,key==='reason'||key==='taskReason'?label(value):String(value)))))));
   }
-  return h('section',null,h('h4',null,t('history'),' · ',title||id),
+  return h('section',null,h('div',{className:'historyHeading'},h('h4',null,t('history')),h('small',null,title||id)),
     h('form',{className:'actions',onSubmit:e=>{e.preventDefault();setQuery(search.trim());setPages([null]);}},
       h('input',{type:'search','aria-label':t('search'),placeholder:t('search'),maxLength:128,value:search,onChange:e=>{setSearch(e.target.value);if(!e.target.value){setQuery('');setPages([null]);}}}),
       h('button',{type:'submit'},t('findHistory')),h('select',{'aria-label':t('status'),value:status,onChange:e=>{setStatus(e.target.value);setPages([null]);}},
         ...['all','pending','dispatching','delivered','rejected','tracking','completed','failed','unknown','verified'].map(s=>h('option',{key:s,value:s},t(s))))),
     error?h('div',{className:'actions'},h('p',{role:'alert'},error),h('button',{onClick:()=>reload(n=>n+1)},t('reloadHistory'))):null,!result&&!error?h('p',{role:'status'},t('working')):null,
-    result?.rows.length?h('div',{className:'scroll'},h('table',null,h('thead',null,h('tr',null,...['received','identity','delivery','task','result'].map(k=>h('th',{key:k},t(k))))),
-      h('tbody',null,...result.rows.map(row=>h('tr',{key:row.seq},h('td',null,new Date(row.received_at).toLocaleString()),h('td',null,details(row)),
-        h('td',null,label(row.reason==='observe-only'?'observe-only':row.reason==='handoff-unconfirmed'?'unknown':row.state)),h('td',null,label(row.task??(row.reason==='observe-only'?'recordedNoWake':null))),h('td',null,label(row.verification))))))):
+    result?.rows.length?h('ol',{className:'receiptList'},...result.rows.map(row=>{
+      const delivery=row.reason==='observe-only'?'observe-only':row.reason==='handoff-unconfirmed'?'unknown':row.state;
+      return h('li',{key:row.seq},h('small',{className:'receivedAt'},new Date(row.received_at).toLocaleString()),details(row),
+        h('div',{className:'receiptOutcome'},h('span',null,t('delivery')+' · '+label(delivery)),
+          row.task?h('span',null,t('task')+' · '+label(row.task)):row.reason==='observe-only'?h('span',null,t('recordedNoWake')):null,
+          row.verification?h('span',null,t('result')+' · '+label(row.verification)):null));
+    })):
       result?h('div',null,h('p',{className:'muted'},t(result.partial?'noPageMatch':query||status!=='all'?'noMatch':'noHistory')),
         query||status!=='all'?h('button',{onClick:()=>{setSearch('');setQuery('');setStatus('all');setPages([null]);}},t('clearFilters')):null):null,
     (pages.length>1||result?.nextBefore!=null)?h('div',{className:'actions'},h('button',{type:'button',disabled:pages.length===1,onClick:()=>setPages(p=>p.slice(0,-1))},t('previous')),
@@ -706,7 +718,7 @@ function Page({form,t,api,navigate}) {
   async function act(fn){if(busy)return;setBusy(true);tell('');try{await fn();refresh(n=>n+1);}catch(e){tell(String(e.message??e));}finally{setBusy(false);}}
   const selected=rows?.find(r=>r.id===picked)??rows?.[0];
   const label=k=>k&&Object.hasOwn(words,k)?t(k):String(k??t('none'));
-  function button(key,fn,disabled=false){return h('button',{type:'button',disabled:busy||disabled,onClick:fn},t(key));}
+  function button(key,fn,disabled=false){return h('button',{type:'button',className:'op-'+key,disabled:busy||disabled,onClick:fn},t(key));}
   async function commit(editor,draft) {
     if(busy)return;
     setBusy(true);
@@ -749,17 +761,20 @@ function Page({form,t,api,navigate}) {
         setRemove({...review,error:t('removalSaveFailed')});
       }
     }
-    return h('article',{className:'subscription',key:row.id,'aria-label':row.id,tabIndex:-1,ref:el=>{if(el)routeRefs.current.set(row.id,el);else routeRefs.current.delete(row.id);}},
-      h('div',{className:'route'},h('div',null,h('strong',{title:row.id},ruleTitle(route,t)??row.id),
-        h('div',{className:'routeMeta'},h('i',{className:'signal '+row.status,'aria-hidden':true}),label(row.status),' · ',route?.wake?row.sessionId:t('observe-only'))),
+    return h('article',{className:'subscription'+(selected?.id===row.id?' current':''),key:row.id,'aria-label':row.id,tabIndex:-1,ref:el=>{if(el)routeRefs.current.set(row.id,el);else routeRefs.current.delete(row.id);}},
+      h('div',{className:'ruleTop'},h('strong',{title:row.id},ruleTitle(route,t)??row.id),
+        h('span',{className:'routeMeta'},h('i',{className:'signal '+row.status,'aria-hidden':true}),label(row.status))),
+      h('div',{className:'ruleContext'},route?.connection?h('span',null,t('connection')+' · '+route.connection):null,
+        h('span',null,route?.wake?t('session')+' · '+row.sessionId:t('observe-only'))),
         h('div',{className:'actions'},
           row.status==='blocked'?button('pause',()=>act(()=>api.pause(row.id))):null,
           button(paused?'resume':'pause',()=>act(async()=>{if(!await api[paused?'resume':'pause'](row.id))throw Error(t('stale'));})),
           route?button('edit',()=>openEditor(route),!ready||!!editors[key]):null,
           button('history',()=>{pick(row.id);historyRef.current?.scrollIntoView({block:'start'});}),
-          route?button('delete',()=>act(preview),!ready||!!editors[key]||!!review):null)),
+          route?button('duplicate',()=>openEditor(route,true),!ready||!!editors[key]):null,
+          route?button('delete',()=>act(preview),!ready||!!editors[key]||!!review):null),
       review?h('div',{className:'diagnostic',role:'group','aria-label':t('delete')+' '+row.id},
-        h('strong',null,t('delete')+' '+row.id+'?'),
+        h('strong',null,t('delete')+' '+row.id),
         h('p',null,review.error||t(review.blocked?'removalHeld':review.events?'removalQueued':'removalClean').replace('{n}',String(review.events))),
         h('div',{className:'actions'},review.blocked||review.error?button('refresh',()=>act(preview)):
           button(review.events?'skipAndRemove':'confirm',()=>act(finish),!ready),button('cancel',()=>setRemove(null)))):null,
@@ -770,18 +785,17 @@ function Page({form,t,api,navigate}) {
         row.gaps&&t('gap')+' · '+row.gaps,row.possibleGaps&&t('possibleGap')+' · '+row.possibleGaps,
       ].filter(Boolean).map((line,i)=>h('p',{key:i},line))):null,
       row.status==='cancelled'&&row.queue?.pending>0?h(PendingDisposition,{id:row.id,api,t,refresh:()=>refresh(n=>n+1)}):null,
-      renderEditor(key,row),
-      route?h('details',null,h('summary',null,t('moreActions')),h('div',{className:'actions'},
-        button('duplicate',()=>openEditor(route,true),!ready||!!editors[key]))):null);
+      renderEditor(key,row));
   }
   return h('div',{className:'mcp-events'},
     h(Connections,{connections,routes,api,t,save,busy,ready:ready&&!!api,revision:state?.revision,startSubscription:c=>openEditor(null,false,c),creating:!!editors.new,locate,showRoute:id=>routeRefs.current.get(id)?.focus()}),
-    h('section',null,h('div',{className:'heading'},h('h4',null,t('subscriptions')),h('div',{className:'actions'},button('refresh',()=>refresh(x=>x+1)),button('add',()=>openEditor(null),!ready||!api||!connections.length||!!editors.new))),
+    h('div',{className:'ruleDesk'+(selected&&api&&!Object.keys(editors).length?' split':'')},
+    h('section',{className:'ruleList'},h('div',{className:'heading'},h('h4',null,t('subscriptions')),h('div',{className:'actions'},button('refresh',()=>refresh(x=>x+1)),button('add',()=>openEditor(null),!ready||!api||!connections.length||!!editors.new))),
       error?h('p',{role:'alert'},error):null,
       !rows&&!error?h('p',{role:'status'},t('working')):rows?.length===0?h('p',{className:'muted'},t(connections.length?'noRoutes':'noSource')):null,
       editors.new?h('div',{ref:newEditorRef},renderEditor('new')):null,
       ...(rows??[]).map(subscription)),
-    selected&&api?h('div',{ref:historyRef},h(EventHistory,{key:selected.id,id:selected.id,title:ruleTitle(routes.find(r=>r.id===selected.id),t),api,t,epoch,navigate})):null,
+    selected&&api?h('div',{className:'historyPane',ref:historyRef},h(EventHistory,{key:selected.id,id:selected.id,title:ruleTitle(routes.find(r=>r.id===selected.id),t),api,t,epoch,navigate})):null),
     api?h(DiagnosticReport,{api,t}):null,
     notice?h('p',{className:'notice',role:'status'},notice):null);
 }
@@ -790,11 +804,12 @@ const React = require('react');
 const h = React.createElement;
 const {useState,useEffect} = React;
 const words = {
+  trigger:['Trigger conditions','触发条件'],fieldSettings:['Fields and filters','字段与筛选'],
   subscribeHere:['Subscribe to this connection','用此连接新建订阅'],pickSource:['Choose the service that should send these events.','请选择要接收哪个服务的事件。'],
   catalogUnavailable:['Could not read the event catalog for','暂时无法读取这个连接的事件目录：'],retryCatalog:['Retry discovery','重新读取目录'],
   technical:['Technical details','技术详情'],savedRule:['Saved subscription settings','已保存的订阅设置'],
   savedRuleHint:['Editing requires the current event schema. You can still use the subscription’s row actions.','修改规则需要重新读取事件结构。仍可在订阅行查看历史、暂停或删除。'],
-  eventAction:['When an event arrives','收到事件后做什么？'],targetMethod:['Which Session should handle it?','交给哪个会话？'],
+  eventAction:['Event handling','处理方式'],targetMethod:['Session selection','会话选择'],
   'target-existing':['Use an existing Session','使用已有会话'],'target-dedicated':['Create a dedicated Session on first delivery','首次投递时创建专用会话'],'target-manual':['Advanced: enter an existing Session ID','高级：手填已有会话 ID'],
   hostPermission:['Session permissions','宿主会话权限'],checkedAtDelivery:['Checked at delivery','投递时核对'],
   'task-github.issues':['Read the referenced issue and prepare a diagnostic summary. Do not post a reply.','读取对应 Issue，整理诊断摘要。不发布回复。'],
@@ -929,6 +944,55 @@ const css = `
 .mcp-events dl{display:grid;grid-template-columns:max-content minmax(8rem,1fr);gap:.2rem .6rem;margin:.5rem 0}.mcp-events dt{color:var(--dsw-alias-label-secondary,GrayText)}.mcp-events dd{margin:0;overflow-wrap:anywhere}
 .mcp-events .diagnostic{border-inline-start:2px solid var(--dsw-alias-border-l2,GrayText);padding-inline-start:.65rem}.mcp-events .diagnostic p{margin:0}.mcp-events fieldset:disabled{opacity:.7}
 .mcp-events .subscription{padding:8px 0 12px;border-bottom:1px solid var(--dsw-alias-border-l2,GrayText)}.mcp-events .subscription>details>summary{font-size:.88em;font-weight:400}.mcp-events .subscription>.formBody{border-inline-start:2px solid var(--dsw-alias-border-l2,GrayText);padding-inline-start:12px}
+
+.mcp-events{container-type:inline-size;--line:var(--dsw-alias-border-l2,color-mix(in srgb,currentColor 17%,transparent));--accent:var(--dsw-alias-brand-primary,#526acb);--wash:color-mix(in srgb,currentColor 4%,transparent)}
+.mcp-events .ruleDesk{display:grid;gap:20px;min-width:0}
+.mcp-events .ruleList,.mcp-events .historyPane{min-width:0}
+.mcp-events .ruleList>.heading,.mcp-events .historyHeading{min-height:42px;align-content:center;margin-bottom:12px}
+.mcp-events .heading h4,.mcp-events .historyHeading h4{font-size:1.16em;margin:0;line-height:1.3}
+.mcp-events .historyHeading small{display:block;overflow-wrap:anywhere}
+.mcp-events .heading .actions{margin:0}
+.mcp-events .subscription{padding:13px 12px;border-inline-start:3px solid transparent}
+.mcp-events .subscription.current{border-inline-start-color:var(--accent);background:var(--wash)}
+.mcp-events .ruleTop,.mcp-events .ruleContext,.mcp-events .receiptOutcome{display:flex;align-items:baseline;gap:6px 14px;flex-wrap:wrap;overflow-wrap:anywhere}
+.mcp-events .ruleTop{justify-content:space-between}.mcp-events .ruleTop strong{min-width:0}
+.mcp-events .ruleContext,.mcp-events .receiptOutcome,.mcp-events .receivedAt{font-size:.85em;color:var(--dsw-alias-label-secondary,inherit)}
+.mcp-events .subscription>.actions{margin:7px 0 0;gap:2px 7px}
+.mcp-events .subscription>.actions button,.mcp-events .op-refresh{border:0;padding:4px 5px;font-size:.9em}
+.mcp-events .subscription>.actions .op-delete{margin-inline-start:auto;color:var(--dsw-alias-label-secondary,inherit)}
+.mcp-events .subscription>.actions .op-delete:hover{color:var(--dsw-alias-danger,#b64239)}
+.mcp-events .op-add,.mcp-events .editorFooter button:last-child{background:var(--dsw-alias-label-primary,CanvasText);color:var(--dsw-alias-bg-base,Canvas);border-color:transparent;font-weight:600;padding-inline:14px}
+.mcp-events .op-add:hover:enabled,.mcp-events .editorFooter button:last-child:hover:enabled{background:var(--dsw-alias-label-primary,CanvasText);opacity:.85}
+.mcp-events .historyPane form{display:grid;grid-template-columns:minmax(5rem,1fr) auto auto;gap:5px}
+.mcp-events .receiptList{list-style:none;padding:0;margin:0}
+.mcp-events .receiptList li{padding:12px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.mcp-events .receiptList summary{margin:2px 0;font-weight:600}
+.mcp-events .receivedAt{font-variant-numeric:tabular-nums}
+.mcp-events .ruleEditor,.mcp-events .subscription>.ruleEditor{background:var(--dsw-alias-bg-base,Canvas);border:1px solid var(--line);border-radius:8px;padding:16px;min-width:0}
+.mcp-events .editorColumns{display:grid;gap:18px;margin:16px 0;min-width:0}
+.mcp-events .editorColumns>div{min-width:0}
+.mcp-events .editorColumns .sourceFields>.fields{grid-template-columns:1fr}
+.mcp-events .editorColumns h5,.mcp-events .editorColumns legend{font:inherit;font-weight:650;margin:0 0 8px;padding:0}
+.mcp-events .modeChoice{gap:0;margin:4px 0 10px;align-items:stretch}
+.mcp-events .modeChoice label{padding:5px 9px;border:1px solid var(--line);cursor:pointer}
+.mcp-events .modeChoice label:has(:checked){border-color:var(--accent);background:var(--wash)}
+.mcp-events .actionFields>label,.mcp-events .actionFields>small{display:block;margin:8px 0}
+.mcp-events .actionFields>label>select,.mcp-events .actionFields>label>textarea{display:block;width:100%;margin-top:4px}
+.mcp-events .editorFooter{display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--line);padding-top:12px}
+@container (min-width:48rem){
+  .mcp-events .ruleDesk.split{grid-template-columns:minmax(0,.95fr) minmax(0,1.05fr)}
+  .mcp-events .ruleDesk.split>.historyPane{border-inline-start:1px solid var(--line);padding-inline-start:20px}
+  .mcp-events .editorColumns:has(.actionFields){grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .mcp-events .actionFields{border-inline-start:1px solid var(--line);padding-inline-start:18px}
+}
+@container (max-width:47.99rem){
+  .mcp-events .actionFields{border-top:1px solid var(--line);padding-top:14px}
+}
+@container (max-width:26rem){
+  .mcp-events .historyPane form{grid-template-columns:minmax(0,1fr) auto}
+  .mcp-events .historyPane form select{grid-column:1/-1}
+  .mcp-events .ruleEditor,.mcp-events .subscription>.ruleEditor{padding:10px}
+}
 `;
 
 return {name:'dsh-mcp-events-settings',inject:['slots','locale','remote'],async apply(ctx){

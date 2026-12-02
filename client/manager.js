@@ -126,7 +126,7 @@ function Page({form,t,api,navigate}) {
   async function act(fn){if(busy)return;setBusy(true);tell('');try{await fn();refresh(n=>n+1);}catch(e){tell(String(e.message??e));}finally{setBusy(false);}}
   const selected=rows?.find(r=>r.id===picked)??rows?.[0];
   const label=k=>k&&Object.hasOwn(words,k)?t(k):String(k??t('none'));
-  function button(key,fn,disabled=false){return h('button',{type:'button',disabled:busy||disabled,onClick:fn},t(key));}
+  function button(key,fn,disabled=false){return h('button',{type:'button',className:'op-'+key,disabled:busy||disabled,onClick:fn},t(key));}
   async function commit(editor,draft) {
     if(busy)return;
     setBusy(true);
@@ -169,17 +169,20 @@ function Page({form,t,api,navigate}) {
         setRemove({...review,error:t('removalSaveFailed')});
       }
     }
-    return h('article',{className:'subscription',key:row.id,'aria-label':row.id,tabIndex:-1,ref:el=>{if(el)routeRefs.current.set(row.id,el);else routeRefs.current.delete(row.id);}},
-      h('div',{className:'route'},h('div',null,h('strong',{title:row.id},ruleTitle(route,t)??row.id),
-        h('div',{className:'routeMeta'},h('i',{className:'signal '+row.status,'aria-hidden':true}),label(row.status),' · ',route?.wake?row.sessionId:t('observe-only'))),
+    return h('article',{className:'subscription'+(selected?.id===row.id?' current':''),key:row.id,'aria-label':row.id,tabIndex:-1,ref:el=>{if(el)routeRefs.current.set(row.id,el);else routeRefs.current.delete(row.id);}},
+      h('div',{className:'ruleTop'},h('strong',{title:row.id},ruleTitle(route,t)??row.id),
+        h('span',{className:'routeMeta'},h('i',{className:'signal '+row.status,'aria-hidden':true}),label(row.status))),
+      h('div',{className:'ruleContext'},route?.connection?h('span',null,t('connection')+' · '+route.connection):null,
+        h('span',null,route?.wake?t('session')+' · '+row.sessionId:t('observe-only'))),
         h('div',{className:'actions'},
           row.status==='blocked'?button('pause',()=>act(()=>api.pause(row.id))):null,
           button(paused?'resume':'pause',()=>act(async()=>{if(!await api[paused?'resume':'pause'](row.id))throw Error(t('stale'));})),
           route?button('edit',()=>openEditor(route),!ready||!!editors[key]):null,
           button('history',()=>{pick(row.id);historyRef.current?.scrollIntoView({block:'start'});}),
-          route?button('delete',()=>act(preview),!ready||!!editors[key]||!!review):null)),
+          route?button('duplicate',()=>openEditor(route,true),!ready||!!editors[key]):null,
+          route?button('delete',()=>act(preview),!ready||!!editors[key]||!!review):null),
       review?h('div',{className:'diagnostic',role:'group','aria-label':t('delete')+' '+row.id},
-        h('strong',null,t('delete')+' '+row.id+'?'),
+        h('strong',null,t('delete')+' '+row.id),
         h('p',null,review.error||t(review.blocked?'removalHeld':review.events?'removalQueued':'removalClean').replace('{n}',String(review.events))),
         h('div',{className:'actions'},review.blocked||review.error?button('refresh',()=>act(preview)):
           button(review.events?'skipAndRemove':'confirm',()=>act(finish),!ready),button('cancel',()=>setRemove(null)))):null,
@@ -190,18 +193,17 @@ function Page({form,t,api,navigate}) {
         row.gaps&&t('gap')+' · '+row.gaps,row.possibleGaps&&t('possibleGap')+' · '+row.possibleGaps,
       ].filter(Boolean).map((line,i)=>h('p',{key:i},line))):null,
       row.status==='cancelled'&&row.queue?.pending>0?h(PendingDisposition,{id:row.id,api,t,refresh:()=>refresh(n=>n+1)}):null,
-      renderEditor(key,row),
-      route?h('details',null,h('summary',null,t('moreActions')),h('div',{className:'actions'},
-        button('duplicate',()=>openEditor(route,true),!ready||!!editors[key]))):null);
+      renderEditor(key,row));
   }
   return h('div',{className:'mcp-events'},
     h(Connections,{connections,routes,api,t,save,busy,ready:ready&&!!api,revision:state?.revision,startSubscription:c=>openEditor(null,false,c),creating:!!editors.new,locate,showRoute:id=>routeRefs.current.get(id)?.focus()}),
-    h('section',null,h('div',{className:'heading'},h('h4',null,t('subscriptions')),h('div',{className:'actions'},button('refresh',()=>refresh(x=>x+1)),button('add',()=>openEditor(null),!ready||!api||!connections.length||!!editors.new))),
+    h('div',{className:'ruleDesk'+(selected&&api&&!Object.keys(editors).length?' split':'')},
+    h('section',{className:'ruleList'},h('div',{className:'heading'},h('h4',null,t('subscriptions')),h('div',{className:'actions'},button('refresh',()=>refresh(x=>x+1)),button('add',()=>openEditor(null),!ready||!api||!connections.length||!!editors.new))),
       error?h('p',{role:'alert'},error):null,
       !rows&&!error?h('p',{role:'status'},t('working')):rows?.length===0?h('p',{className:'muted'},t(connections.length?'noRoutes':'noSource')):null,
       editors.new?h('div',{ref:newEditorRef},renderEditor('new')):null,
       ...(rows??[]).map(subscription)),
-    selected&&api?h('div',{ref:historyRef},h(EventHistory,{key:selected.id,id:selected.id,title:ruleTitle(routes.find(r=>r.id===selected.id),t),api,t,epoch,navigate})):null,
+    selected&&api?h('div',{className:'historyPane',ref:historyRef},h(EventHistory,{key:selected.id,id:selected.id,title:ruleTitle(routes.find(r=>r.id===selected.id),t),api,t,epoch,navigate})):null),
     api?h(DiagnosticReport,{api,t}):null,
     notice?h('p',{className:'notice',role:'status'},notice):null);
 }
