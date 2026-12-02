@@ -1,0 +1,162 @@
+// Stored drafts mirror the operator's configuration so editing one field preserves unrelated controls.
+function routeDraft(source, connection, copy = false) {
+  if (!source) return {id:'',connection,sessionId:'',workspace:'',sandboxMode:'read-only',wake:false,transport:'auto'};
+  const draft = structuredClone(source);
+  if (copy) {
+    draft.id = '';
+    draft.wake = false;
+    draft.createSession = false;
+  }
+  return draft;
+}
+
+const presetInfo = {
+  'github.issues': ['GitHub Issues', 'GitHub Issues', 'Hookdeck GitHub source with access to the repository and Issue events.', '需要 Hookdeck GitHub 来源及对应仓库的 Issue 事件读取权限。'],
+  'email.received': ['Incoming mail', '邮件收件', 'Hookdeck Resend source with a receiving domain and provider credentials.', '需要 Hookdeck Resend 来源、已配置的收件域名和服务端凭证。'],
+  'monitor.alert': ['Server alerts', '服务器告警', 'An MCP server advertising monitor.alert. The local CPU monitoring demo provides this schema.', '需要声明 monitor.alert 的 MCP 服务，可使用内置 CPU 监控示例。'],
+  'research.experiment.completed': ['Experiment results', '科研实验完成', 'An MCP server advertising experiment results. The included regression demo provides this schema.', '需要声明实验结果的 MCP 服务，可使用内置回归实验示例。'],
+};
+function presetRoute(event) {
+  if(event==='github.issues')return {event,arguments:{repository:'',actions:['opened']},issue:{repository:''},instruction:'Read the referenced issue and prepare a diagnostic summary. Do not post a reply.'};
+  return structuredClone(scenarioPresets.find(p=>p.event===event));
+}
+
+function jsonObject(text,t) {
+  try {
+    const value=JSON.parse(text);
+    if(value && typeof value==='object' && !Array.isArray(value))return value;
+  } catch {}
+  throw Error(t('expectedObject'));
+}
+
+function ProjectionEditor({projection,schema,update,t}) {
+  const outputs=leaves(schema).filter(f=>['string','number','integer','boolean'].includes(f.type));
+  const fields=projection?.fields??{}, where=projection?.where??[];
+  const editFilter=(index,condition)=>update({fields,where:where.map((c,i)=>i===index?condition:c)});
+  return h('div',null,h('h4',null,t('mapping')),
+    ...outputs.map(({path})=>{
+      const aliases=Object.entries(fields).filter(([,p])=>p===path).map(([name])=>name);
+      return h('div',{key:path,className:'actions'},h('label',{className:'check'},
+        h('input',{type:'checkbox',checked:aliases.length>0,onChange:e=>{
+          const next={...fields};
+          if(e.target.checked){let alias=path.replaceAll('.','_');while(Object.hasOwn(next,alias))alias+='_';next[alias]=path;}
+          else for(const alias of aliases)delete next[alias];
+          update({fields:next,where});
+        }}),path),
+        ...aliases.map(alias=>h('input',{key:path+'-'+aliases.indexOf(alias),'aria-label':t('alias')+' · '+path,value:alias,maxLength:64,onChange:e=>{
+          const name=e.target.value;
+          if(name!==alias && !Object.hasOwn(fields,name))update({fields:Object.fromEntries(Object.entries(fields).map(([k,v])=>[k===alias?name:k,v])),where});
+        }})));
+    }),
+    h('h4',null,t('conditions')),
+    ...where.map((c,i)=>{
+      const field=outputs.find(f=>f.path===c.path);
+      const numeric=['integer','number'].includes(field?.type);
+      const value=c.value??'';
+      return h('div',{key:i,className:'actions'},h('select',{'aria-label':t('condition'),value:c.path,onChange:e=>{
+        const type=outputs.find(f=>f.path===e.target.value)?.type;
+        editFilter(i,{path:e.target.value,op:'eq',value:type==='boolean'?false:['integer','number'].includes(type)?0:''});
+      }},...outputs.map(f=>h('option',{key:f.path},f.path))),
+      h('select',{'aria-label':t('comparison'),value:c.op,onChange:e=>editFilter(i,{...c,op:e.target.value})},...(numeric?['eq','gte','lte']:['eq']).map(op=>h('option',{key:op,value:op},({eq:'=',gte:'≥',lte:'≤'})[op]))),
+      field?.type==='boolean'?h('select',{'aria-label':t('value'),value:String(value),onChange:e=>editFilter(i,{...c,value:e.target.value==='true'})},h('option',null,'true'),h('option',null,'false')):
+      h('input',{'aria-label':t('value'),type:numeric?'number':'text',value,onChange:e=>editFilter(i,{...c,value:numeric&&e.target.value!==''?Number(e.target.value):e.target.value})}),
+      h('button',{type:'button',onClick:()=>update({fields,where:where.filter((_,n)=>n!==i)})},t('drop')));
+    }),
+    h('button',{type:'button',disabled:where.length>=12||!outputs.length,onClick:()=>{
+      const f=outputs[0];update({fields,where:[...where,{path:f.path,op:'eq',value:f.type==='boolean'?false:['integer','number'].includes(f.type)?0:''}]});
+    }},t('addCondition')));
+}
+
+function RouteEditor({source,copy,connections,api,t,commit,close,busy}) {
+  const fixed=Boolean(source&&!copy);
+  const [draft,setDraft]=useState(()=>routeDraft(source,connections[0]?.id??'',copy));
+  const [catalog,setCatalog]=useState(null),[catalogError,showCatalogError]=useState(''),[epoch,reload]=useState(0);
+  const [targets,setTargets]=useState({sessions:[],workspaces:[]}),[targetError,showTargetError]=useState('');
+  const [argsText,setArgs]=useState(()=>JSON.stringify(draft.arguments??{},null,2));
+  const [sample,setSample]=useState(''),[sampleMode,setSampleMode]=useState('data'),[preview,setPreview]=useState('');
+  const [error,setError]=useState(''),[preset,setPreset]=useState('');
+  const patch=fields=>{setDraft(old=>({...old,...fields}));setPreview('');setError('');};
+  useEffect(()=>{
+    let active=true;setCatalog(null);showCatalogError('');
+    const request=draft.connection?api.describe(draft.connection):source?.endpoint?api.describeRoute(source.id):null;
+    if(request)request.then(v=>{if(active)setCatalog(v);},e=>{if(active)showCatalogError(e.message);});
+    else setCatalog([]);
+    return ()=>{active=false;};
+  },[draft.connection,source,epoch,api]);
+  useEffect(()=>{let active=true;api.targets().then(v=>{if(active)setTargets(v);},e=>{if(active)showTargetError(e.message);});return()=>{active=false;};},[api]);
+  const descriptor=catalog?.find(e=>e.name===draft.event);
+  const validSchema=descriptor&&!descriptor.unsupported;
+  const input=(key,label,props={})=>h('label',{key},t(label),h('input',{...props,value:draft[key]??'',onChange:e=>patch({[key]:e.target.value})}));
+  const check=(key,label)=>h('label',{className:'check'},h('input',{type:'checkbox',checked:!!draft[key],onChange:e=>patch({[key]:e.target.checked})}),t(label));
+  const action=(key,fn,disabled=false)=>h('button',{type:'button',disabled:disabled||busy,onClick:fn},t(key));
+  function selectEvent(event,usePreset=false) {
+    const fields=usePreset?presetRoute(event):{event};
+    patch({issue:undefined,projection:undefined,webhook:undefined,transport:'auto',schedule:undefined,instruction:'',wake:false,...fields});
+    setArgs(JSON.stringify(fields.arguments??{},null,2));setPreset(usePreset?event:'');setSample('');
+  }
+  function assemble() {
+    if(!validSchema)throw Error(descriptor?.unsupported??t('noDescriptor'));
+    const route={...draft,arguments:jsonObject(argsText,t)};
+    if(!fixed&&route.issue)route.arguments={...route.arguments,repository:route.issue.repository,actions:['opened']};
+    if(!matchesSchema(descriptor.inputSchema,route.arguments))throw Error(t('badArgs'));
+    if(route.issue)issuePolicy(route.issue,route.arguments);
+    if(route.projection)bindPolicy(descriptor.payloadSchema,projectionPolicy(route.projection));
+    if(route.transport!=='webhook')delete route.webhook;
+    return JSON.parse(JSON.stringify(route));
+  }
+  function previewSample() {
+    try {
+      if(sample.length>65536)throw Error(t('sampleLimit'));
+      const route=assemble(),value=jsonObject(sample,t);
+      if(sampleMode==='envelope'&&!validOccurrence(value,route.event))throw Error(t('invalidEnvelope'));
+      if(route.issue)route.issue=issuePolicy(route.issue,route.arguments);
+      const result=selectedData(route,descriptor,sampleMode==='envelope'?value.data:value);
+      setPreview(result.rejection?t('notForwarded')+' · '+result.rejection:JSON.stringify(result.data,null,2));
+    }catch(e){setPreview(e.message);}
+  }
+  const schedule=draft.schedule??{};
+  const scheduling=(key,value)=>patch({schedule:{...schedule,[key]:value}});
+  const outputNames=draft.projection?Object.keys(draft.projection.fields):draft.issue?['repository','number','action']:[];
+  return h('fieldset',{className:'formBody',disabled:busy},
+    h('div',{className:'heading'},h('h4',null,t(fixed?'edit':copy?'duplicate':'add')),action('cancel',close)),
+    fixed?h('p',{className:'muted'},t('editHint')):null,
+    h('div',{className:'fields'},
+      h('label',null,t('connection'),h('select',{disabled:fixed,value:draft.connection??'',onChange:e=>{selectEvent('');patch({connection:e.target.value});}},h('option',{value:''},source?.endpoint??t('select')),...connections.map(c=>h('option',{key:c.id},c.id)))),
+      input('id','id',{disabled:fixed,maxLength:128})),
+    catalogError?h('div',{role:'alert'},catalogError,' ',action('refresh',()=>reload(n=>n+1))):null,
+    !draft.connection&&!source?.endpoint?h('p',null,t('noSource')):catalog===null&&!catalogError?h('p',{role:'status'},t('discovering')):null,
+    catalog?.length===0&&draft.connection?h('p',null,t('noEvents')):null,
+    h('div',{className:'fields'},h('label',null,t('event'),h('select',{disabled:fixed||!catalog?.length,value:draft.event??'',onChange:e=>selectEvent(e.target.value)},h('option',{value:''},t('select')),...(catalog??[]).map(e=>h('option',{key:e.name},e.name)))),
+      !fixed&&catalog?.some(d=>Object.hasOwn(presetInfo,d.name))?h('label',null,t('preset'),h('select',{value:preset,onChange:e=>{if(e.target.value)selectEvent(e.target.value,true);else setPreset('');}},h('option',{value:''},t('select')),...catalog.filter(d=>Object.hasOwn(presetInfo,d.name)).map(d=>h('option',{key:d.name,value:d.name},t('preset-'+d.name))))):null),
+    preset?h('p',{className:'muted'},t('upstream-'+preset)):null,
+    descriptor?.unsupported?h('p',{role:'alert'},descriptor.unsupported):null,
+    validSchema?h(React.Fragment,null,
+      draft.event==='github.issues'?h('label',null,t('project'),h('input',{value:draft.issue?.repository??'',disabled:fixed,onChange:e=>patch({issue:{...draft.issue,repository:e.target.value}})})):null,
+      !(draft.event==='github.issues'&&draft.issue)?h(SubscriptionArguments,{schema:descriptor.inputSchema,text:argsText,setText:v=>{setArgs(v);setPreview('');},disabled:fixed,t}):null,
+      h('details',{className:'editor'},h('summary',null,t('inputFields')),h('pre',null,JSON.stringify(descriptor.inputSchema,null,2))),
+      h('details',{className:'editor'},h('summary',null,t('mapping')),
+        h('label',{className:'check'},h('input',{type:'checkbox',checked:!!draft.projection,onChange:e=>patch({projection:e.target.checked?{fields:{},where:[]}:undefined})}),t('customMapping')),
+        draft.projection?h(ProjectionEditor,{projection:draft.projection,schema:descriptor.payloadSchema,update:v=>patch({projection:v}),t}):null,
+        h('label',null,t('sample'),h('textarea',{rows:3,maxLength:65536,value:sample,onChange:e=>{setSample(e.target.value);setPreview('');}})),
+        h('div',{className:'actions'},h('select',{'aria-label':t('sampleFormat'),value:sampleMode,onChange:e=>{setSampleMode(e.target.value);setPreview('');}},h('option',{value:'data'},t('payload')),h('option',{value:'envelope'},t('envelope'))),action('preview',previewSample,!sample)),
+        preview?h('pre',{role:'status'},preview):null),
+      h('h4',null,t('destination')),targetError?h('p',{role:'alert'},targetError):null,
+      h('div',{className:'fields'},
+        h('label',null,t('session'),h('input',{list:'mcp-event-sessions',disabled:fixed,value:draft.sessionId,onChange:e=>{
+          const id=e.target.value,target=targets.sessions.find(s=>s.id===id);patch({sessionId:id,...(target?.workspace?{workspace:target.workspace}:{})});}})),
+        h('datalist',{id:'mcp-event-sessions'},...targets.sessions.map(s=>h('option',{key:s.id,value:s.id},s.workspace))),
+        input('workspace','workspace',{list:'mcp-event-workspaces',disabled:fixed}),h('datalist',{id:'mcp-event-workspaces'},...targets.workspaces.map(w=>h('option',{key:w,value:w}))),
+        h('label',null,t('mode'),h('select',{value:draft.sandboxMode,disabled:fixed,onChange:e=>patch({sandboxMode:e.target.value})},...['read-only','workspace-write'].map(v=>h('option',{key:v},v))))),
+      check('wake','wake'),draft.wake?h('div',null,check('createSession','create'),h('label',null,t('template'),h('textarea',{rows:3,maxLength:2000,value:draft.instruction??'',onChange:e=>patch({instruction:e.target.value})}))):null,
+      h('details',{className:'editor'},h('summary',null,t('advancedOptions')),
+        h('div',{className:'fields'},h('label',null,t('transport'),h('select',{value:draft.transport??'auto',onChange:e=>patch({transport:e.target.value})},...['auto',...descriptor.delivery].map(v=>h('option',{key:v},v)))),
+          h('label',null,t('maxAge'),h('input',{type:'number',min:0,step:1,value:draft.maxAgeMs??'',onChange:e=>patch({maxAgeMs:e.target.value===''?undefined:Number(e.target.value)})})),
+          ...(draft.transport==='webhook'?Object.entries({url:'callback',port:'port',path:'path',secretRef:'secretRef'}).map(([k,label])=>h('label',{key:k},t(label),h('input',{value:draft.webhook?.[k]??'',onChange:e=>patch({webhook:{...draft.webhook,[k]:k==='port'?Number(e.target.value):e.target.value}})}))):[])),
+        h('div',{className:'fields'},h('label',null,t('filename'),h('input',{value:draft.verify?.file??'',onChange:e=>patch({verify:e.target.value?{...draft.verify,file:e.target.value}:undefined})})),
+          draft.verify?h('label',null,t('contains'),h('input',{value:draft.verify.contains??'',onChange:e=>patch({verify:{...draft.verify,contains:e.target.value}})})):null),
+        h('h4',null,t('advanced')),h('label',null,t('by'),h('select',{value:schedule.by??'',onChange:e=>scheduling('by',e.target.value||undefined)},h('option',{value:''},t('select')),...outputNames.map(v=>h('option',{key:v},v)))),
+        h('label',{className:'check'},h('input',{type:'checkbox',checked:!!schedule.merge,onChange:e=>patch({schedule:{...schedule,merge:e.target.checked,debounceMs:e.target.checked?(schedule.debounceMs||1000):0}})}),t('merge')),
+        h('div',{className:'fields'},...Object.entries({...(schedule.merge?{debounceMs:'debounce'}:{}),priority:'priority',expiresMs:'expiry'}).map(([key,label])=>h('label',{key},t(label),h('input',{type:'number',min:0,value:schedule[key]??'',onChange:e=>scheduling(key,Number(e.target.value))}))))),
+      error?h('p',{role:'alert'},error):null,
+      action('save',async()=>{try{await commit(assemble());}catch(e){setError(e.message);}},!draft.id||!draft.workspace||!draft.sessionId)):null);
+}

@@ -1,0 +1,92 @@
+function Connections({connections,routes,api,t,save,busy,ready,revision}) {
+  const [draft,setDraft]=useState(null),[editing,setEditing]=useState(false),[confirm,setConfirm]=useState('');
+  const [base,setBase]=useState(null),[message,tell]=useState(''),[testing,setTesting]=useState(false);
+  const referenced=id=>routes.some(r=>r.connection===id);
+  function open(connection){setEditing(!!connection);setDraft({...connection});setBase(revision);tell('');setConfirm('');}
+  async function test(id){
+    setTesting(true);tell('');
+    try{const v=await api.testConnection(id);tell(t('connected')+' · '+v.events+' '+t('eventTypes')+' · '+v.modes.join(', ')+' · '+v.elapsedMs+' ms');}
+    catch(e){tell(e.message);}finally{setTesting(false);}
+  }
+  async function persist(){
+    try {
+      if(!editing&&connections.some(c=>c.id===draft.id))throw Error(t('duplicateId'));
+      const entry={...draft};
+      if(!entry.bearerRef)delete entry.bearerRef;
+      await api.validateConnection(entry);
+      await save('connections',editing?connections.map(c=>c.id===entry.id?entry:c):[...connections,entry],base);
+      setDraft(null);tell(t('ok'));
+    }catch(e){tell(e.message);}
+  }
+  return h('details',{className:'editor'},h('summary',null,t('connections'),' · ',connections.length),
+    ...connections.map(c=>h('div',{className:'route',key:c.id},h('div',null,h('strong',null,c.id),h('div',{className:'routeMeta'},c.endpoint)),
+      h('div',{className:'actions'},h('button',{disabled:testing||busy,onClick:()=>test(c.id)},t('testConnection')),
+        h('button',{disabled:busy||!ready||referenced(c.id),title:referenced(c.id)?t('connectionInUse'):undefined,onClick:()=>open(c)},t('edit')),
+        h('button',{disabled:busy||!ready||referenced(c.id),title:referenced(c.id)?t('connectionInUse'):undefined,onClick:async()=>{
+          if(confirm!==c.id){setConfirm(c.id);setBase(revision);return;}
+          try {await save('connections',connections.filter(v=>v.id!==c.id),base);setConfirm('');tell(t('ok'));}catch(e){tell(e.message);}
+        }},t(confirm===c.id?'confirm':'drop')),confirm===c.id?h('button',{onClick:()=>setConfirm('')},t('cancel')):null))),
+    draft?h('fieldset',{className:'formBody',disabled:busy||!ready},
+      h('div',{className:'fields'},...Object.entries({id:'cid',endpoint:'endpoint',bearerRef:'credential'}).map(([key,label])=>h('label',{key},t(label),h('input',{disabled:key==='id'&&editing,value:draft[key]??'',onChange:e=>setDraft({...draft,[key]:e.target.value})})))),
+      h('div',{className:'actions'},h('button',{disabled:!draft.id||!draft.endpoint,onClick:persist},t('saveConnection')),h('button',{onClick:()=>setDraft(null)},t('cancel')))):
+      h('button',{disabled:busy||!ready,onClick:()=>open(null)},t('addConnection')),
+    testing||message?h('p',{role:'status'},testing?t('working'):message):null);
+}
+
+function Page({form,t,api}) {
+  const [rows,setRows]=useState(null),[picked,pick]=useState(''),[busy,setBusy]=useState(false);
+  const [error,fail]=useState(''),[notice,tell]=useState(''),[epoch,refresh]=useState(0);
+  const [editor,setEditor]=useState(null),[remove,setRemove]=useState(null);
+  const state=form?.state,value=state?.value??{},connections=value.connections??[],routes=value.subscriptions??[];
+  const ready=state?.status==='ready'&&state.writable!==false;
+  function openEditor(source,copy=false){setEditor({source,copy,revision:state.revision});tell('');setRemove(null);}
+  useEffect(()=>{
+    let active=true,timer;
+    async function read(){try{if(!api)throw Error(t('offline'));const list=await api.overview();if(active){setRows(list);fail('');}}
+      catch(e){if(active)fail(String(e.message??e));}finally{if(active)timer=setTimeout(read,3500);}}
+    read();return()=>{active=false;clearTimeout(timer);};
+  },[api,epoch]);
+  async function save(key,list,revision){
+    const ok=await form.mutate([{op:'set',path:[key],value:list}],revision);
+    if(!ok)throw Error(t('stale'));
+    refresh(n=>n+1);
+  }
+  async function act(fn){if(busy)return;setBusy(true);tell('');try{await fn();refresh(n=>n+1);}catch(e){tell(String(e.message??e));}finally{setBusy(false);}}
+  const selected=rows?.find(r=>r.id===picked)??rows?.[0];
+  const route=routes.find(r=>r.id===selected?.id);
+  const label=k=>k&&Object.hasOwn(words,k)?t(k):String(k??t('none'));
+  function button(key,fn,disabled=false){return h('button',{type:'button',disabled:busy||disabled,onClick:fn},t(key));}
+  async function commit(draft) {
+    if(busy)return;
+    setBusy(true);
+    try {
+      const replace=editor.source&&!editor.copy;
+      if(!replace&&routes.some(r=>r.id===draft.id))throw Error(t('duplicateId'));
+      await api.validateRoute(draft);
+      await save('subscriptions',replace?routes.map(r=>r.id===draft.id?draft:r):[...routes,draft],editor.revision);
+      setEditor(null);pick(draft.id);tell(t('ok'));
+    }finally{setBusy(false);}
+  }
+  return h('div',{className:'mcp-events'},
+    h(Connections,{connections,routes,api,t,save,busy,ready:ready&&!!api,revision:state?.revision}),
+    h('section',null,h('div',{className:'heading'},h('h4',null,t('subscriptions')),h('div',{className:'actions'},button('refresh',()=>refresh(x=>x+1)),button('add',()=>openEditor(null),!ready||!api||!connections.length||!!editor))),
+      error?h('p',{role:'alert'},error):null,
+      !rows&&!error?h('p',{role:'status'},t('working')):rows?.length===0?h('p',{className:'muted'},t(connections.length?'noRoutes':'noSource')):null,
+      ...(rows??[]).map(row=>h('div',{className:'route',key:row.id},h('div',null,
+        h('button',{className:row===selected?'routeName chosen':'routeName','aria-pressed':row===selected,onClick:()=>{pick(row.id);setRemove(null);}},row.id),
+        h('div',{className:'routeMeta'},h('i',{className:'signal '+row.status,'aria-hidden':true}),label(row.status),row.transport?' · '+row.transport:'',' · ',row.sessionId)),
+        button(['blocked','cancelled'].includes(row.status)?'resume':'pause',()=>act(async()=>{
+          if(!await api[['blocked','cancelled'].includes(row.status)?'resume':'pause'](row.id))throw Error(t('stale'));})))),
+    selected?h('div',{className:'selectedActions'},h('div',{className:'actions'},
+      route?button('edit',()=>openEditor(route),!ready||!!editor):null,route?button('duplicate',()=>openEditor(route,true),!ready||!!editor):null,
+      route?button(remove?.id===route.id?'confirm':'remove',()=>{if(remove?.id!==route.id){setRemove({id:route.id,revision:state.revision});return;}
+        act(async()=>{await api.prepareRemoval(route.id);await save('subscriptions',routes.filter(r=>r.id!==route.id),remove.revision);setRemove(null);});},!ready||!!editor):null,
+      remove?button('cancel',()=>setRemove(null)):null),
+      selected.lastError||selected.waiting||selected.activation||selected.gaps||selected.possibleGaps?h('div',{className:'diagnostic'},...[
+        selected.lastError,selected.waiting&&label(selected.waiting),selected.activation&&label(selected.activation),
+        selected.gaps&&t('gap')+' · '+selected.gaps,selected.possibleGaps&&t('possibleGap')+' · '+selected.possibleGaps,
+      ].filter(Boolean).map((line,i)=>h('p',{key:i},line))):null):null),
+    editor?h('section',null,h(RouteEditor,{key:(editor.source?.id??'new')+'-'+editor.copy,source:editor.source,copy:editor.copy,connections,api,t,commit,close:()=>setEditor(null),busy:busy||!ready})):null,
+    selected&&api?h(EventHistory,{key:selected.id,id:selected.id,api,t,epoch}):null,
+    notice?h('p',{className:'notice',role:'status'},notice):null);
+}
