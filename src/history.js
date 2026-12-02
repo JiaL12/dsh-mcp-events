@@ -18,7 +18,18 @@ function matches(row,status,search) {
 export function eventHistory(db) {
   const query=db.prepare(select);
   const older=db.prepare('SELECT 1 FROM events WHERE subscription=? AND seq<? LIMIT 1');
+  // A batch member points to the one native handoff reserved by its leader.
+  const owner=db.prepare(`SELECT json_extract(r.config,'$.sessionId') AS sessionId, h.message_id AS messageId
+    FROM events e JOIN subscriptions r ON r.id=e.subscription
+    LEFT JOIN scheduled s ON s.seq=e.seq
+    JOIN events h ON h.seq=coalesce(s.leader,e.seq) AND h.subscription=e.subscription
+    JOIN tasks t ON t.message_id=h.message_id
+    WHERE e.subscription=? AND e.seq=? AND h.attempts>0`);
   return {
+    receiptTarget(id,seq) {
+      if (!Number.isSafeInteger(seq) || seq<1) throw Error('Invalid history sequence');
+      return owner.get(id,seq);
+    },
     history(id,limit=40) {return query.all(id,Number.MAX_SAFE_INTEGER,limit).reverse();},
     async historyPage({id,before=Number.MAX_SAFE_INTEGER,limit=25,status='all',search=''},signal) {
       if (!Number.isSafeInteger(before) || before<=0 || !Number.isSafeInteger(limit) || limit<1 || limit>100 ||

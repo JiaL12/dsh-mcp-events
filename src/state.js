@@ -1,4 +1,5 @@
 import {eventHistory} from './history.js';
+import {queueDisposition} from './disposition.js';
 import {payloadRetention} from './retention.js';
 import {scheduleSchema,scheduler} from './schedule.js';
 import {randomUUID} from 'node:crypto';
@@ -9,7 +10,11 @@ import {DatabaseSync} from 'node:sqlite';
 const canonical = value => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object'
   ? Object.fromEntries(Object.keys(value).sort().map(key => [key,canonical(value[key])])) : value;
 
-function checkStateLocation(file, workspaces) {
+export function checkStateLocation(file, workspaces) {
+  if (!isAbsolute(file) || file.startsWith('\\\\')) throw new Error('State file must be an absolute local path');
+  if (process.platform === 'win32' && (!/^[a-z]:[\\/]/i.test(file) || file.slice(2).includes(':'))) {
+    throw new Error('Use a local drive path for the state file');
+  }
   // Resolve the existing ancestry before creating anything in a writable Session.
   let parent = dirname(file);
   while (!existsSync(parent)) {
@@ -30,10 +35,6 @@ function checkStateLocation(file, workspaces) {
   }
 }
 export function openStore(file, workspaces = []) {
-  if (!isAbsolute(file) || file.startsWith('\\\\')) throw new Error('State file must be an absolute local path');
-  if (process.platform === 'win32' && (!/^[a-z]:[\\/]/i.test(file) || file.slice(2).includes(':'))) {
-    throw new Error('Use a local drive path for the state file');
-  }
   checkStateLocation(file, workspaces);
   mkdirSync(dirname(file), {recursive:true, mode:0o700});
   const db = new DatabaseSync(file);
@@ -229,6 +230,7 @@ export function openStore(file, workspaces = []) {
       return totals;
     },
     ...eventHistory(db),
+    ...queueDisposition(db,transaction),
     nextHistoryRoute(previous) {
       return statement('SELECT id FROM subscriptions WHERE id>? ORDER BY id LIMIT 1').get(previous)?.id;
     },
