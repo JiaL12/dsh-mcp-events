@@ -34,6 +34,24 @@ test('policy edits require a paused drained route, retain receipts and cannot re
   assert.equal(db.history(original.id)[0].attempts,1);
 });
 
+test('an in-flight or unexhausted finite budget cannot be raised against pending work',t=>{
+  const folder=mkdtempSync(join(tmpdir(),'mcp-budget-')),db=openStore(join(folder,'db'));
+  t.after(()=>db.close());
+  const route={id:'finite',maxWakes:1},increase={...route,maxWakes:2};
+  db.register(route);db.accept(route.id,null,'cursor',[{key:'first'},{key:'second'},{key:'third'}]);
+  db.setEnabled(route.id,false);
+  assert.throws(()=>db.register(increase),/queued/);
+  db.setEnabled(route.id,true);db.begin(route.id,'first',null,1);
+  db.setEnabled(route.id,false);assert.throws(()=>db.register(increase),/queued/);
+  db.settle(route.id,db.held(route.id)[0],'delivered','unknown',{verification:'not-run',reason:'observation-timeout'},false);
+  assert.throws(()=>db.register(increase),/queued/,'unknown running tasks retain their capacity');
+  db.release(db.held(route.id)[0].message_id);
+  assert.throws(()=>db.register({...route,maxWakes:101}),/queued/);
+  db.register(increase);db.setEnabled(route.id,true);
+  assert(db.begin(route.id,'second',null,increase.maxWakes));
+  assert.equal(db.begin(route.id,'third',null,increase.maxWakes),false,'the original reservation still counts');
+});
+
 test('settings reload preserves pause and validates referenced connection edits at the operator API',async t=>{
   const dir=mkdtempSync(join(tmpdir(),'mcp-reload-')),workspace=join(dir,'work');mkdirSync(workspace);
   const conn={id:'local',endpoint:'http://127.0.0.1:9000/mcp'};

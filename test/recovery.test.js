@@ -234,6 +234,23 @@ test('unconfirmed first handoff keeps its wake reservation across timeout and re
   await service.dispose();service=start(h.ctx,c,{fetch});
   await until(()=>service.status().subscriptions[0].waiting==='wake-limit');
   assert.equal(h.sends.length,1);assert.equal(service.status().subscriptions[0].queue.pending,1);
+  const original=service.status().subscriptions[0].recent.find(row=>row.task==='unknown');
+  const waiting=service.status().subscriptions[0].recent.find(row=>row.state==='pending');
+  const increased={...c.subscriptions[0],maxWakes:2};
+  assert.throws(()=>service.validateRoute(increased),/pause/);
+  await service.cancel('issue');
+  for (const changed of [{...increased,maxWakes:undefined},{...increased,instruction:'New task'}])
+    assert.throws(()=>service.validateRoute(changed),/queued/);
+  assert(service.validateRoute(increased));
+  await service.dispose();
+  service=start(h.ctx,{...c,subscriptions:[increased]},{fetch});
+  assert.equal(service.status().subscriptions[0].status,'cancelled');
+  assert.equal(h.sends.length,1);
+  await service.resume('issue');
+  await until(()=>h.sends.length===2);
+  assert.deepEqual(h.sends.map(message=>message.id),[original.message_id,waiting.message_id]);
+  const historical=service.status().subscriptions[0].recent.find(row=>row.message_id===original.message_id);
+  assert.equal(historical.task,'unknown');assert.equal(historical.attempts,1);
 });
 
 test('a paused subscription releases the global slot on native completion or timeout, also after restart',async t=>{

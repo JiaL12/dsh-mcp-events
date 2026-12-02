@@ -93,10 +93,20 @@ export function openStore(file, workspaces = []) {
   const insert = statement("INSERT INTO events(subscription,key,data,received_at,message_id,state) VALUES(?,?,?,?,?,?) ON CONFLICT(subscription,key) DO NOTHING");
   const schedule=scheduler(db);
   const policies=new Map();
+  const heldTask=statement('SELECT 1 FROM tasks t INDEXED BY tasks_held CROSS JOIN events e USING(message_id) WHERE e.subscription=? AND t.held=1 LIMIT 1');
+  const wakeCount=statement('SELECT count(*) AS n FROM events WHERE subscription=? AND attempts>0');
   function hasWork(id) {
     const open=statement("SELECT 1 FROM events WHERE subscription=? AND state IN ('pending','dispatching') LIMIT 1");
-    const held=statement('SELECT 1 FROM tasks t INDEXED BY tasks_held CROSS JOIN events e USING(message_id) WHERE e.subscription=? AND t.held=1 LIMIT 1');
-    return Boolean(open.get(id) || held.get(id));
+    return Boolean(open.get(id) || heldTask.get(id));
+  }
+  function extendsExhaustedBudget(route,previous,config) {
+    if (!Number.isSafeInteger(previous.maxWakes) || !Number.isSafeInteger(route.maxWakes) ||
+      route.maxWakes<=previous.maxWakes || route.maxWakes>100) return false;
+    if (JSON.stringify(canonical({...previous,maxWakes:route.maxWakes}))!==config) return false;
+    const used=wakeCount.get(route.id).n;
+    if (used<previous.maxWakes || used>=route.maxWakes || heldTask.get(route.id)) return false;
+    const attempted=statement("SELECT 1 FROM events WHERE subscription=? AND (state='dispatching' OR (state='pending' AND attempts>0)) LIMIT 1");
+    return !attempted.get(route.id);
   }
   function authorization(route) {
     const config=JSON.stringify(canonical(route));
@@ -109,7 +119,7 @@ export function openStore(file, workspaces = []) {
       if (JSON.stringify(previous[field])!==JSON.stringify(canonical(route[field])))
         throw Error('Subscription identity changed; use a new id to authorize a different stream or target');
     }
-    if (row.enabled || hasWork(route.id))
+    if (row.enabled || (hasWork(route.id) && !extendsExhaustedBudget(route,previous,config)))
       throw Error('Subscription policy changed; finish queued work and pause before editing');
     return {config,row};
   }
@@ -174,7 +184,7 @@ export function openStore(file, workspaces = []) {
         if (!lookup.get(id)?.enabled) throw new Error('CANCELLED');
         if(policies.has(id) && schedule.next(id,Date.now(),policies.get(id).expiresMs)?.key!==key)return false;
         if (maxWakes !== undefined) {
-          const used=statement('SELECT count(*) AS n FROM events WHERE subscription=? AND attempts>0').get(id).n;
+          const used=wakeCount.get(id).n;
           const event=statement('SELECT attempts FROM events WHERE subscription=? AND key=?').get(id,key);
           if (event?.attempts===0 && used>=maxWakes) return false;
         }
