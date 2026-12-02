@@ -93,21 +93,43 @@ export function openStore(file, workspaces = []) {
   const insert = statement("INSERT INTO events(subscription,key,data,received_at,message_id,state) VALUES(?,?,?,?,?,?) ON CONFLICT(subscription,key) DO NOTHING");
   const schedule=scheduler(db);
   const policies=new Map();
+  function authorization(route) {
+    const config=JSON.stringify(canonical(route));
+    const row=lookup.get(route.id);
+    if (!row || row.config===config) return {config,row};
+    // These fields bind the upstream cursor, deduplication keys and native destination.
+    // Reusing an ID for a different stream could skip or replay unrelated events.
+    const previous=JSON.parse(row.config);
+    for (const field of ['endpoint','bearerRef','event','args','sessionId','workspace','sandboxMode']) {
+      if (JSON.stringify(previous[field])!==JSON.stringify(canonical(route[field])))
+        throw Error('Subscription identity changed; use a new id to authorize a different stream or target');
+    }
+    const open=statement("SELECT 1 FROM events WHERE subscription=? AND state IN ('pending','dispatching') LIMIT 1");
+    const held=statement('SELECT 1 FROM tasks t INDEXED BY tasks_held CROSS JOIN events e USING(message_id) WHERE e.subscription=? AND t.held=1 LIMIT 1');
+    if (row.enabled || open.get(route.id) || held.get(route.id))
+      throw Error('Subscription policy changed; finish queued work and pause before editing');
+    return {config,row};
+  }
+  function registerAll(routes) {
+    transaction(()=>{
+      for (const route of routes) {
+        const {config,row}=authorization(route);
+        if (!row) statement('INSERT INTO subscriptions(id,config) VALUES(?,?)').run(route.id,config);
+        else if (row.config!==config) statement('UPDATE subscriptions SET config=? WHERE id=?').run(config,route.id);
+      }
+    });
+    for (const route of routes) {
+      if (route.schedule) policies.set(route.id,route.schedule);
+      else policies.delete(route.id);
+    }
+  }
   return {
     check(route) {
       checkStateLocation(file,[route.workspace]);
-      const row=lookup.get(route.id);
-      if(row && row.config!==JSON.stringify(canonical(route))) throw new Error('Previously authorized ID; use a new subscription ID');
+      authorization(route);
     },
-    register(route) {
-      const config = JSON.stringify(canonical(route));
-      transaction(() => {
-        const row = lookup.get(route.id);
-        if (row && row.config !== config) throw new Error(`Subscription ${route.id} changed; use a new id to authorize a different route`);
-        if (!row) statement('INSERT INTO subscriptions(id,config) VALUES(?,?)').run(route.id,config);
-      });
-      if(route.schedule)policies.set(route.id,route.schedule);
-    },
+    registerAll,
+    register(route) {registerAll([route]);},
     subscription(id) {return lookup.get(id);},
     setEnabled(id, enabled) {statement('UPDATE subscriptions SET enabled=? WHERE id=?').run(Number(enabled),id);},
     possibleGaps(id) {return statement('SELECT possible_gaps FROM transport_checkpoints WHERE subscription=?').get(id)?.possible_gaps ?? 0;},

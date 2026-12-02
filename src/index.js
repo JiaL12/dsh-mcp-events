@@ -80,7 +80,11 @@ export function start(ctx, config, options = {}) {
   if (!Array.isArray(config.connections ?? []) || (config.connections?.length ?? 0) > 24) throw new Error('Invalid connections');
   function validateConnection(source) {
     if (!validId(source?.id) || (source.bearerRef !== undefined && (typeof source.bearerRef !== 'string' || !/^[A-Z][A-Z0-9_]{0,95}$/.test(source.bearerRef)))) throw new Error('Invalid connection id or bearer reference');
-    eventEndpoint(source.endpoint);
+    const endpoint=eventEndpoint(source.endpoint);
+    const saved=connections.get(source.id);
+    if (saved && (saved.endpoint!==endpoint || saved.bearerRef!==source.bearerRef) &&
+      config.subscriptions.some(route=>route.connection===source.id))
+      throw Error('This connection is in use; create a new connection for a different endpoint or credential');
     return true;
   }
   for (const source of config.connections ?? []) {
@@ -100,7 +104,7 @@ export function start(ctx, config, options = {}) {
   const store=(routes.length || (historyLimit && existsSync(file))) ? openStore(file,routes.map(route=>route.workspace)) : undefined;
   let prune;
   try {
-    for (const route of routes) store.register(route);
+    store?.registerAll(routes);
     if (store && historyLimit) prune=store.retention(historyLimit);
   }
   catch (error) {store?.close(); throw error;}
