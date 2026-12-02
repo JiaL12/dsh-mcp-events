@@ -405,11 +405,7 @@ function RouteEditor({source,copy,connections,api,t,commit,close,busy}) {
       h('details',{className:'editor'},h('summary',null,t('inputFields')),h('pre',null,JSON.stringify(descriptor.inputSchema,null,2))),
       h('details',{className:'editor'},h('summary',null,t('mapping')),
         h('label',{className:'check'},h('input',{type:'checkbox',checked:!!draft.projection,onChange:e=>patch({projection:e.target.checked?{fields:{},where:[]}:undefined})}),t('customMapping')),
-        draft.projection?h(ProjectionEditor,{projection:draft.projection,schema:descriptor.payloadSchema,update:v=>patch({projection:v}),t}):null,
-        h('label',null,t('sample'),h('textarea',{rows:3,maxLength:65536,value:sample,onChange:e=>{setSample(e.target.value);setPreview('');}})),
-        h('div',{className:'actions'},h('select',{'aria-label':t('sampleFormat'),value:sampleMode,onChange:e=>{setSampleMode(e.target.value);setPreview('');}},h('option',{value:'data'},t('payload')),h('option',{value:'envelope'},t('envelope'))),action('preview',previewSample,!sample)),
-        preview?h('pre',{role:'status'},preview):null,
-        h(DryRun,{api,t,assemble,descriptor,sample,format:sampleMode,stamp:JSON.stringify([draft,descriptor,argsText,sample,sampleMode])})),
+        draft.projection?h(ProjectionEditor,{projection:draft.projection,schema:descriptor.payloadSchema,update:v=>patch({projection:v}),t}):null),
       h('h4',null,t('destination')),targetError?h('p',{role:'alert'},targetError):null,
       h('div',{className:'fields'},
         h('label',null,t('session'),h('input',{list:'mcp-event-sessions',disabled:fixed,value:draft.sessionId,onChange:e=>{
@@ -428,6 +424,11 @@ function RouteEditor({source,copy,connections,api,t,commit,close,busy}) {
         h('h4',null,t('advanced')),h('label',null,t('by'),h('select',{value:schedule.by??'',onChange:e=>scheduling('by',e.target.value||undefined)},h('option',{value:''},t('select')),...outputNames.map(v=>h('option',{key:v},v)))),
         h('label',{className:'check'},h('input',{type:'checkbox',checked:!!schedule.merge,onChange:e=>patch({schedule:{...schedule,merge:e.target.checked,debounceMs:e.target.checked?(schedule.debounceMs||1000):0}})}),t('merge')),
         h('div',{className:'fields'},...Object.entries({...(schedule.merge?{debounceMs:'debounce'}:{}),priority:'priority',expiresMs:'expiry'}).map(([key,label])=>h('label',{key},t(label),h('input',{type:'number',min:0,value:schedule[key]??'',onChange:e=>scheduling(key,Number(e.target.value))}))))),
+      h('details',{className:'editor'},h('summary',null,t('testDraft')),
+        h('label',null,t('sample'),h('textarea',{rows:3,maxLength:65536,value:sample,onChange:e=>{setSample(e.target.value);setPreview('');}})),
+        h('div',{className:'actions'},h('select',{'aria-label':t('sampleFormat'),value:sampleMode,onChange:e=>{setSampleMode(e.target.value);setPreview('');}},h('option',{value:'data'},t('payload')),h('option',{value:'envelope'},t('envelope'))),action('preview',previewSample,!sample)),
+        preview?h('pre',{role:'status'},preview):null,
+        h(DryRun,{api,t,assemble,descriptor,sample,format:sampleMode,stamp:JSON.stringify([draft,descriptor,argsText,sample,sampleMode])})),
       error?h('p',{role:'alert'},error):null,
       action('save',async()=>{try{await commit(assemble());}catch(e){setError(e.message);}},!draft.id||!draft.workspace||!draft.sessionId)):null);
 }
@@ -614,6 +615,7 @@ const words = {
   launch_args:['Arguments (JSON array, no secrets)','参数（JSON 数组，请勿填入密钥）'],launch_env:['Credential scope (JSON object, environment name to DSH reference)','凭证范围（JSON 对象，环境变量名对应 DSH 凭证名）'],
   approveLaunch:['Allow this separate local process to run this command with these arguments, directory and credentials','授权独立本地进程使用以上命令、参数、工作目录和凭证运行'],
   pruned:['Payload removed by retention policy','已按保留策略清理事件内容'],
+  testDraft:['Test before saving','保存前测试'],
   advanced:['Advanced scheduling','高级调度'],by:['Correlation field (mapped name)','关联字段（映射后的名称）'],merge:['Merge matching events','合并关联事件'],debounce:['Quiet window (ms)','去抖窗口（毫秒）'],priority:['Priority (0–9)','优先级（0–9）'],expiry:['Expire after receipt (ms, 0 disables)','收件后过期（毫秒，0 为关闭）'],
   customMapping:['Choose mapped fields','自选映射字段'],mapping:['Fields for the Agent','传给 Agent 的字段'],sample:['Sample event data (JSON)','样本事件数据（JSON）'],preview:['Preview selected data','预览投递数据'],condition:['Filter field','过滤字段'],operand:['Comparison value (JSON)','比较值（JSON）'],alias:['Output name','映射名称'],arguments:['Subscription parameters','订阅参数'],summary:['Discover external events and route them to a Session.','发现外部事件并投递至指定会话。'],
   gap:['Server-reported gaps','服务端报告的缺口'],possibleGap:['Reconnects without replay','无回放能力的重连'],

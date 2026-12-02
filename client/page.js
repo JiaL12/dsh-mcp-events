@@ -8,6 +8,7 @@ const words = {
   launch_args:['Arguments (JSON array, no secrets)','参数（JSON 数组，请勿填入密钥）'],launch_env:['Credential scope (JSON object, environment name to DSH reference)','凭证范围（JSON 对象，环境变量名对应 DSH 凭证名）'],
   approveLaunch:['Allow this separate local process to run this command with these arguments, directory and credentials','授权独立本地进程使用以上命令、参数、工作目录和凭证运行'],
   pruned:['Payload removed by retention policy','已按保留策略清理事件内容'],
+  testDraft:['Test before saving','保存前测试'],
   advanced:['Advanced scheduling','高级调度'],by:['Correlation field (mapped name)','关联字段（映射后的名称）'],merge:['Merge matching events','合并关联事件'],debounce:['Quiet window (ms)','去抖窗口（毫秒）'],priority:['Priority (0–9)','优先级（0–9）'],expiry:['Expire after receipt (ms, 0 disables)','收件后过期（毫秒，0 为关闭）'],
   customMapping:['Choose mapped fields','自选映射字段'],mapping:['Fields for the Agent','传给 Agent 的字段'],sample:['Sample event data (JSON)','样本事件数据（JSON）'],preview:['Preview selected data','预览投递数据'],condition:['Filter field','过滤字段'],operand:['Comparison value (JSON)','比较值（JSON）'],alias:['Output name','映射名称'],arguments:['Subscription parameters','订阅参数'],summary:['Discover external events and route them to a Session.','发现外部事件并投递至指定会话。'],
   gap:['Server-reported gaps','服务端报告的缺口'],possibleGap:['Reconnects without replay','无回放能力的重连'],
