@@ -101,3 +101,24 @@ test('a full queue can safely accept upstream replay after the operator dismisse
   assert.deepEqual(f.db.accept(id,'full','next',[{key:'event-1'},{key:'refused'}]),{added:1,duplicates:1});
   assert.equal(f.db.next(id).key,'refused');
 });
+
+test('SQLite full keeps its storage error and the previous durable cursor; the same page can recover',t=>{
+  // Capture the real store connection to bound only its private database file.
+  let conn;
+  const exec=DatabaseSync.prototype.exec;
+  const tap=t.mock.method(DatabaseSync.prototype,'exec',function(sql){conn=this;return exec.call(this,sql);});
+  const f=fixture(t);
+  tap.mock.restore();
+  const id='limited';f.db.register({id});
+  f.db.accept(id,null,'previous',[{key:'old'}]);
+  const pages=conn.prepare('PRAGMA page_count').get().page_count;
+  conn.exec('PRAGMA max_page_count='+pages);
+  const page=Array.from({length:16},(_,i)=>({key:'new-'+i,data:{label:'x'.repeat(8000)}}));
+  assert.throws(()=>f.db.accept(id,'previous','next',page),err=>err.code==='ERR_SQLITE_ERROR' && err.errcode===13);
+  assert.equal(f.db.subscription(id).cursor,'previous');
+  assert.equal(f.db.summary(id).pending,1);
+  conn.exec('PRAGMA max_page_count='+(pages+128));
+  assert.deepEqual(f.db.accept(id,'previous','next',page),{added:page.length,duplicates:0});
+  f.reopen();assert.equal(f.db.subscription(id).cursor,'next');
+  assert.equal(f.db.summary(id).pending,1+page.length);
+});

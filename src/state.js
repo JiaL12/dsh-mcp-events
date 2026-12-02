@@ -42,7 +42,11 @@ export function openStore(file, workspaces = []) {
   const transaction = work => {
     exec('BEGIN IMMEDIATE');
     try { const result = work(); exec('COMMIT'); return result; }
-    catch (error) { exec('ROLLBACK'); throw error; }
+    catch (error) {
+      // SQLITE_FULL and some I/O failures can already have rolled back the transaction.
+      if (db.isTransaction) exec('ROLLBACK');
+      throw error;
+    }
   };
   try {
     exec('PRAGMA busy_timeout=800; PRAGMA locking_mode=EXCLUSIVE; PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON');
