@@ -7,6 +7,7 @@ import {existsSync, realpathSync, statSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {verificationRule,artifact} from './tasks.js';
 import {mountControls} from './controls.js';
+import {nativeTargets} from './targets.js';
 import {isAbsolute,join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {eventEndpoint, eventsClient, McpError} from './mcp.js';
@@ -349,12 +350,12 @@ export function start(ctx, config, options = {}) {
 
   const stopMaintenance=prune && maintainHistory(store.nextHistoryRoute,prune,(id,kind,fields)=>note({route:{id}},kind,fields));
 
-  function status() {
+  function status(includeHistory=true) {
     if (final) return structuredClone(final);
     return structuredClone({disposed:false,subscriptions:[...active.values()].map(state => ({
       id:state.route.id,sessionId:state.route.sessionId,activation:state.activation,transport:state.transport,availableModes:state.availableModes,possibleGaps:store.possibleGaps(state.route.id),status:state.status,lastError:state.pollError??state.lastError,waiting:state.waiting,polls:state.polls,catalog:state.catalog,
       cursor:store.subscription(state.route.id).cursor,gaps:store.subscription(state.route.id).cursor_gaps,
-      queue:store.summary(state.route.id),recent:store.history(state.route.id),
+      queue:store.summary(state.route.id),...(includeHistory?{recent:store.history(state.route.id)}:{}),
     })),audit});
   }
 
@@ -401,6 +402,19 @@ export function start(ctx, config, options = {}) {
   }
   async function discover(id){return (await describe(id)).map(item=>item.name);
   }
+  async function testConnection(id) {
+    const start=performance.now();
+    const catalog=await describe(id);
+    return {elapsedMs:Math.round(performance.now()-start),events:catalog.length,
+      modes:[...new Set(catalog.flatMap(item=>item.delivery??[]))]};
+  }
+  function history(query) {
+    if (disposeTask || !active.has(query?.id)) throw Error('Unknown or inactive subscription');
+    return store.historyPage(query,discoveryAbort.signal);
+  }
+  function overview() {
+    return status(false).subscriptions.map(({cursor,...row})=>({...row,checkpoint:Boolean(cursor)}));
+  }
   function validateRoute(route) {
     const all=validatedRoutes({subscriptions:[...config.subscriptions.filter(r=>r.id!==route.id),route]},connections);
     const last=all.at(-1);
@@ -408,7 +422,8 @@ export function start(ctx, config, options = {}) {
     try {candidate.check(last); } finally {if(!store)candidate.close();}
     return true;
   }
-  return Object.freeze({status,cancel,resume,discover,describe,validateRoute,validateConnection,dispose() {
+  return Object.freeze({status,cancel,resume,discover,describe,validateRoute,validateConnection,
+    testConnection,history,overview,targets:()=>nativeTargets(ctx,discoveryAbort.signal),dispose() {
     return disposeTask ??= (async () => {
       stopMaintenance?.();
       discoveryAbort.abort();

@@ -1,0 +1,42 @@
+import {setImmediate as yieldToHost} from 'node:timers/promises';
+
+// The operator sees only the fields already authorized and stored on receipt.
+const select = `SELECT e.seq, json_extract(e.data,'$.number') AS issue_number, e.data AS mapped_data,
+  e.key,e.state,e.attempts,e.message_id,e.reason,e.received_at,t.task,t.verification,
+  t.reason AS task_reason,t.held,t.hash,s.correlation,s.source_at,h.message_id AS batch_id,
+  t.started AS dispatch_ms FROM events e LEFT JOIN scheduled s ON s.seq=e.seq
+  LEFT JOIN events h ON h.seq=s.leader LEFT JOIN tasks t ON t.message_id=coalesce(h.message_id,e.message_id)
+  WHERE e.subscription=? AND e.seq<? ORDER BY e.seq DESC LIMIT ?`;
+
+const statuses=new Set(['all','pending','dispatching','delivered','rejected','tracking','completed','failed','unknown','verified']);
+function matches(row,status,search) {
+  if (status!=='all' && ![row.state,row.task,row.verification].includes(status)) return false;
+  return !search || [row.key,row.message_id,row.batch_id,row.correlation,row.reason,row.task_reason,row.mapped_data,row.hash]
+    .some(value=>typeof value==='string' && value.toLowerCase().includes(search));
+}
+
+export function eventHistory(db) {
+  const query=db.prepare(select);
+  return {
+    history(id,limit=40) {return query.all(id,Number.MAX_SAFE_INTEGER,limit).reverse();},
+    async historyPage({id,before=Number.MAX_SAFE_INTEGER,limit=25,status='all',search=''},signal) {
+      if (!Number.isSafeInteger(before) || before<=0 || !Number.isSafeInteger(limit) || limit<1 || limit>100 ||
+        !statuses.has(status) || typeof search!=='string' || search.length>160) throw Error('invalid-history-query');
+      search=search.toLowerCase().trim();
+      const rows=[];
+      // Bound each synchronous SQLite call even when looking for a rare status in a long history.
+      for (;;) {
+        signal?.throwIfAborted();
+        const chunk=query.all(id,before,64);
+        for (const row of chunk) {
+          if (!matches(row,status,search)) continue;
+          if (rows.length===limit) return {rows,nextBefore:rows.at(-1).seq};
+          rows.push(row);
+        }
+        if (chunk.length<64) return {rows,nextBefore:null};
+        before=chunk.at(-1).seq;
+        await yieldToHost();
+      }
+    },
+  };
+}

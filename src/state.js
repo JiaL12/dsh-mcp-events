@@ -1,3 +1,4 @@
+import {eventHistory} from './history.js';
 import {payloadRetention} from './retention.js';
 import {scheduleSchema,scheduler} from './schedule.js';
 import {randomUUID} from 'node:crypto';
@@ -191,7 +192,7 @@ export function openStore(file, workspaces = []) {
       for (const row of statement('SELECT state,count(*) AS count FROM events WHERE subscription=? GROUP BY state').iterate(id)) totals[row.state]=row.count;
       return totals;
     },
-    history(id, limit = 40) {return statement(`SELECT json_extract(e.data,'$.number') AS issue_number,e.data AS mapped_data,e.key,e.state,e.attempts,e.message_id,e.reason,e.received_at,t.task,t.verification,t.reason AS task_reason,t.held,t.hash,s.correlation,s.source_at,h.message_id AS batch_id,t.started AS dispatch_ms FROM events e LEFT JOIN scheduled s ON s.seq=e.seq LEFT JOIN events h ON h.seq=s.leader LEFT JOIN tasks t ON t.message_id=coalesce(h.message_id,e.message_id) WHERE e.subscription=? ORDER BY e.seq DESC LIMIT ?`).all(id,limit).reverse();},
+    ...eventHistory(db),
     nextHistoryRoute(previous) {
       return statement('SELECT id FROM subscriptions WHERE id>? ORDER BY id LIMIT 1').get(previous)?.id;
     },

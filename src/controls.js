@@ -6,6 +6,10 @@ class Controls {
   snapshot() {
     return this.service.status().subscriptions.map(({cursor,...row}) => ({...row,checkpoint:Boolean(cursor)}));
   }
+  overview() {return this.service.overview();}
+  history(query) {return this.service.history(query);}
+  testConnection(id) {return this.service.testConnection(id);}
+  targets() {return this.service.targets();}
   validateRoute(route) {return this.service.validateRoute(route);}
   validateConnection(connection) {return this.service.validateConnection(connection);}
   pause(id) {return this.service.cancel(id);}
