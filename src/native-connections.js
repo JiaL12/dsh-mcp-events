@@ -16,6 +16,7 @@ export function nativeConnections(ctx) {
 function importable(entry) {
   if (!entry?.enabled) return {reason:'disabled'};
   if (entry.transport === 'stdio') return {reason:'stdio'};
+  if (entry.oauth != null) return {reason:'oauth'};
   if (entry.transport !== 'streamable-http') return {reason:'unavailable'};
   // An arbitrary path, query, fragment or template can contain a credential.
   // Only share plain MCP endpoints with the native settings renderer.

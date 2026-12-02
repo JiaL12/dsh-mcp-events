@@ -2,6 +2,11 @@ const React = require('react');
 const h = React.createElement;
 const {useState,useEffect} = React;
 const words = {
+  STDIO_CREDENTIAL_UNAVAILABLE:['DSH could not resolve an authorized process credential. Check its reference, then resume.','DSH 无法解析已授权的进程凭证。请检查凭证引用后恢复订阅。'],
+  STDIO_CONNECTION_FAILED:['Local process connection failed. Check the executable, working directory and Events support.','本地进程连接失败，请核对可执行文件、工作目录和 Events 支持。'],
+  carrier:['Connection type','连接类型'],launch_command:['Absolute executable path','可执行文件绝对路径'],launch_cwd:['Working directory (absolute path)','工作目录绝对路径'],
+  launch_args:['Arguments (JSON array, no secrets)','参数（JSON 数组，请勿填入密钥）'],launch_env:['Credential scope (JSON object, environment name to DSH reference)','凭证范围（JSON 对象，环境变量名对应 DSH 凭证名）'],
+  approveLaunch:['Allow this separate local process to run this command with these arguments, directory and credentials','授权独立本地进程使用以上命令、参数、工作目录和凭证运行'],
   pruned:['Payload removed by retention policy','已按保留策略清理事件内容'],
   advanced:['Advanced scheduling','高级调度'],by:['Correlation field (mapped name)','关联字段（映射后的名称）'],merge:['Merge matching events','合并关联事件'],debounce:['Quiet window (ms)','去抖窗口（毫秒）'],priority:['Priority (0–9)','优先级（0–9）'],expiry:['Expire after receipt (ms, 0 disables)','收件后过期（毫秒，0 为关闭）'],
   customMapping:['Choose mapped fields','自选映射字段'],mapping:['Fields for the Agent','传给 Agent 的字段'],sample:['Sample event data (JSON)','样本事件数据（JSON）'],preview:['Preview selected data','预览投递数据'],condition:['Filter field','过滤字段'],operand:['Comparison value (JSON)','比较值（JSON）'],alias:['Output name','映射名称'],arguments:['Subscription parameters','订阅参数'],summary:['Discover external events and route them to a Session.','发现外部事件并投递至指定会话。'],
@@ -40,9 +45,11 @@ Object.assign(words,{
   CONNECTION_REFUSED:['Connection refused. Check service and port.','连接被拒绝，请检查服务和端口。'],DNS_FAILURE:['Could not resolve the hostname.','无法解析服务域名。'],TLS_FAILURE:['TLS check failed. Check certificate and hostname.','TLS 验证失败，请检查证书和域名。'],TIMEOUT:['Connection timed out. Check upstream availability.','连接超时，请检查上游可用性。'],NETWORK_FAILURE:['Network request failed. Check endpoint and network.','请求失败，请检查服务地址与网络。'],HTTP_401:['Authentication failed. Check the credential reference.','鉴权失败，请核对凭证引用。'],HTTP_403:['Access denied. Check upstream permissions.','访问被拒绝，请核对上游权限。'],STORAGE_FULL:['Queue storage full. Free space on its volume, then check acquisition.','队列磁盘已满，请释放空间后再检查接收状态。'],catalogChanged:['The upstream catalog changed. Review the current schema before saving.','上游目录已更新，请核对当前 Schema 后保存。'],
 
   importNative:['Copy settings from native MCP','从原生 MCP 复制配置'],noHostConnections:['No native MCP HTTP connections available. You can enter an endpoint below.','没有可用的原生 MCP HTTP 连接，可在下方手动输入地址。'],
+  'host-oauth':['Uses host-managed OAuth','使用宿主管理的 OAuth'],
   'host-stdio':['stdio','stdio'],'host-disabled':['Disabled','已禁用'],'host-endpoint':['Unsupported endpoint','地址不支持'],'host-headers':['Uses private headers','使用私有请求头'],'host-unavailable':['Unavailable','不可用'],
   diagnostics:['Diagnostic report','诊断报告'],reportHelp:['Inspect the redacted report before saving JSON.','保存 JSON 前可查看脱敏后的内容。'],prepareReport:['Preview report','预览报告'],exportReport:['Save JSON','保存 JSON'],
   manageBacklog:['Manage paused queue','处理已暂停的队列'],skipHelp:['Only events with no handoff attempt can be skipped. Their receipts stay in history.','仅可跳过从未尝试交接的事件，其回执保留在历史中。'],reviewPending:['Count eligible events','核对可跳过事件'],pendingCount:['Events','事件数'],batchCount:['Batches','批次数'],confirmSkip:['Confirm skip','确认跳过'],skipped:['Skipped','已跳过'],'operator-discarded':['Skipped by operator','操作者已跳过'],
+  nativeSequence:['Session event sequence','会话事件序号'],nativeMessageTime:['Message time','消息时间'],nativeMessageId:['Native message ID','原生消息 ID'],copyReceiptId:['Copy message ID','复制消息 ID'],copyReceiptManually:['Select the message ID above to copy it.','请选中上方消息 ID 复制。'],
   locateTurn:['Locate execution','定位执行记录'],noReceiptTarget:['No bound execution receipt is available.','没有可定位的执行回执。'],openSession:['Open Session','打开会话'],noNativeSession:['This Session is archived or unavailable in the host.','宿主中的会话已归档或不可用。'],turnNumber:['Native turn','原生回合'],
   dryRun:['Dry run sample','试运行样本'],checkConfig:['Check configuration','检查配置'],dryHelp:['Uses the discovered schema and current draft. No delivery, tool call or wake.','按已发现的 Schema 和当前草稿检查，不投递、不调用工具、不唤醒会话。'],
   'decision-checked':['Configuration checked','已检查配置'],'decision-filtered':['Filtered by this configuration','此配置将拦截事件'],'decision-record-only':['Would record only','将仅记录事件'],'decision-eligible':['Eligible for a wake under this rule','符合此规则的唤醒条件'],

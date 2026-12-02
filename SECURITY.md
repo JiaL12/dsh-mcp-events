@@ -10,3 +10,5 @@ For reports, contact the maintainer privately before sharing reproductions that 
 
 
 Webhook routes require an explicit HTTPS callback and a dedicated loopback port. Use a distinct random signing secret per route. Check both gateway and receiver signatures when using Hookdeck local forwarding. Disable forwarding and remove temporary callback resources after a test. [Setup and replay handling](docs/TRANSPORTS.md)
+
+An authorized stdio service runs as the Desktop user. Keep its executable, modules and working directory outside Agent-writable directories. Secrets belong in the explicit credential bindings. A running process retains its environment until it exits. [Process lifetime and credential scope](docs/STDIO.md)

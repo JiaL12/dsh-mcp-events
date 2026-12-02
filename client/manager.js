@@ -1,12 +1,14 @@
 function Connections({connections,routes,api,t,save,busy,ready,revision}) {
   const [draft,setDraft]=useState(null),[editing,setEditing]=useState(false),[confirm,setConfirm]=useState('');
+  const [argsText,setArgs]=useState('[]'),[envText,setEnv]=useState('{}'),[approved,approve]=useState(false);
+  function launchField(field,value){approve(false);setDraft(old=>({...old,stdio:{...old.stdio,[field]:value}}));}
   const [base,setBase]=useState(null),[message,tell]=useState(''),[testing,setTesting]=useState(false);
   const [reports,setReports]=useState({});
   const [expanded,expand]=useState(connections.length===0);
   const dependencies=id=>routes.filter(route=>route.connection===id).map(route=>route.id);
-  const signature=connection=>JSON.stringify([connection.id,connection.endpoint,connection.bearerRef]);
+  const signature=connection=>JSON.stringify([connection.id,connection.endpoint,connection.bearerRef,connection.stdio]);
   function forget(id){setReports(old=>Object.fromEntries(Object.entries(old).filter(([key])=>key!==id)));}
-  function open(connection){setEditing(!!connection);setDraft({...connection});setBase(revision);tell('');setConfirm('');}
+  function open(connection){setArgs(JSON.stringify(connection?.stdio?.args??[]));setEnv(JSON.stringify(connection?.stdio?.credentialEnv??{}));approve(false);setEditing(!!connection);setDraft({...connection});setBase(revision);tell('');setConfirm('');}
   async function test(connection){
     setTesting(connection.id);tell('');
     const binding=signature(connection);
@@ -27,6 +29,10 @@ function Connections({connections,routes,api,t,save,busy,ready,revision}) {
     try {
       if(!editing&&connections.some(c=>c.id===draft.id))throw Error(t('duplicateId'));
       const entry={...draft};
+      if(entry.stdio){
+        if(!approved)throw Error(t('approveLaunch'));
+        entry.stdio={...entry.stdio,args:JSON.parse(argsText),credentialEnv:JSON.parse(envText),authorized:true};
+      }
       if(!entry.bearerRef)delete entry.bearerRef;
       await api.validateConnection(entry);
       await save('connections',editing?connections.map(c=>c.id===entry.id?entry:c):[...connections,entry],base);
@@ -34,7 +40,7 @@ function Connections({connections,routes,api,t,save,busy,ready,revision}) {
     }catch(e){tell(e.message);}
   }
   return h('details',{className:'editor',open:expanded,onToggle:e=>expand(e.currentTarget.open)},h('summary',null,t('connections'),' · ',connections.length),
-    ...connections.map(c=>h('div',{className:'route',key:c.id},h('div',null,h('strong',null,c.id),h('div',{className:'routeMeta'},c.endpoint),testResult(c),dependencies(c.id).length?h('details',null,h('summary',null,t('usedBy')+' · '+dependencies(c.id).length),h('small',null,dependencies(c.id).join(', '))):null),
+    ...connections.map(c=>h('div',{className:'route',key:c.id},h('div',null,h('strong',null,c.id),h('div',{className:'routeMeta'},c.stdio?'stdio':c.endpoint),testResult(c),dependencies(c.id).length?h('details',null,h('summary',null,t('usedBy')+' · '+dependencies(c.id).length),h('small',null,dependencies(c.id).join(', '))):null),
       h('div',{className:'actions'},h('button',{disabled:testing||busy,onClick:()=>test(c)},t('testConnection')),
         h('button',{disabled:busy||!ready||dependencies(c.id).length>0,title:dependencies(c.id).length>0?t('connectionInUse'):undefined,onClick:()=>open(c)},t('edit')),
         h('button',{disabled:busy||!ready||dependencies(c.id).length>0,title:dependencies(c.id).length>0?t('connectionInUse'):undefined,onClick:async()=>{
@@ -42,9 +48,18 @@ function Connections({connections,routes,api,t,save,busy,ready,revision}) {
           try {await save('connections',connections.filter(v=>v.id!==c.id),base);forget(c.id);setConfirm('');tell(t('ok'));}catch(e){tell(e.message);}
         }},t(confirm===c.id?'confirm':'drop')),confirm===c.id?h('button',{onClick:()=>setConfirm('')},t('cancel')):null))),
     draft?h('fieldset',{className:'formBody',disabled:busy||!ready},
-      !editing?h(HostConnectionPicker,{api,t,choose:server=>setDraft({...draft,id:draft.id||(/^[A-Za-z0-9._-]{1,128}$/.test(server.name)?server.name:''),endpoint:server.endpoint,bearerRef:server.bearerRef})}):null,
-      h('div',{className:'fields'},...Object.entries({id:'cid',endpoint:'endpoint',bearerRef:'credential'}).map(([key,label])=>h('label',{key},t(label),h('input',{disabled:key==='id'&&editing,value:draft[key]??'',onChange:e=>setDraft({...draft,[key]:e.target.value})})))),
-      h('div',{className:'actions'},h('button',{disabled:!draft.id||!draft.endpoint,onClick:persist},t('saveConnection')),h('button',{onClick:()=>setDraft(null)},t('cancel')))):
+      !editing?h('label',null,t('carrier'),h('select',{value:draft.stdio?'stdio':'http',onChange:e=>{
+        setDraft(e.target.value==='stdio'?{id:draft.id,stdio:{command:'',cwd:''}}:{id:draft.id});
+        approve(false);setArgs('[]');setEnv('{}');
+      }},h('option',{value:'http'},'HTTP'),h('option',{value:'stdio'},'stdio'))):null,
+      !editing&&!draft.stdio?h(HostConnectionPicker,{api,t,choose:server=>setDraft({...draft,id:draft.id||(/^[A-Za-z0-9._-]{1,128}$/.test(server.name)?server.name:''),endpoint:server.endpoint,bearerRef:server.bearerRef})}):null,
+      h('div',{className:'fields'},...Object.entries(draft.stdio?{id:'cid'}:{id:'cid',endpoint:'endpoint',bearerRef:'credential'}).map(([key,label])=>h('label',{key},t(label),h('input',{disabled:key==='id'&&editing,value:draft[key]??'',onChange:e=>setDraft({...draft,[key]:e.target.value})})))),
+      draft.stdio?h('div',{className:'fields'},
+        ...['command','cwd'].map(key=>h('label',{key},t('launch_'+key),h('input',{value:draft.stdio[key],onChange:e=>launchField(key,e.target.value)}))),
+        h('label',null,t('launch_args'),h('textarea',{value:argsText,onChange:e=>{approve(false);setArgs(e.target.value);}})),
+        h('label',null,t('launch_env'),h('textarea',{value:envText,onChange:e=>{approve(false);setEnv(e.target.value);}})),
+        h('label',null,h('input',{type:'checkbox',checked:approved,onChange:e=>approve(e.target.checked)}),t('approveLaunch'))):null,
+      h('div',{className:'actions'},h('button',{disabled:!draft.id||(draft.stdio?!approved:!draft.endpoint),onClick:persist},t('saveConnection')),h('button',{onClick:()=>setDraft(null)},t('cancel')))):
       h('button',{disabled:busy||!ready,onClick:()=>open(null)},t('addConnection')),
     message?h('p',{role:'status'},message):null);
 }

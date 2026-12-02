@@ -10,6 +10,7 @@ test('native import reads enabled HTTP settings without disclosing opaque creden
   const base={enabled:true,transport:'streamable-http',url:'https://source.invalid/mcp',headers:{}};
   const entries={plain:base,template:{...base,headers:{Authorization:'Bearer ${credential:EVENT_TOKEN}'}},
     disabled:{...base,enabled:false},process:{enabled:true,transport:'stdio',command:'OMIT_COMMAND'},
+    oauth:{...base,oauth:{credentialKey:'OMIT_PRIVATE_GRANT'}},
     literal:{...base,headers:{Authorization:'Bearer OMIT_TOKEN'}},key:{...base,headers:{'x-key':'OMIT_HEADER'}},
     dynamic:{...base,url:'https://example.invalid/${credential:OMIT_PATH}'},opaque:{...base,url:'https://example.invalid/OMIT_PATH'}};
   const ctx={get(name){assert.equal(name,'mcpManager');return {config:{servers:{get:()=>entries}}};}};
@@ -17,7 +18,7 @@ test('native import reads enabled HTTP settings without disclosing opaque creden
   assert.equal(view.available,true);
   assert.deepEqual(view.servers.slice(0,2),[{name:'plain',endpoint:base.url},
     {name:'template',endpoint:base.url,bearerRef:'EVENT_TOKEN'}]);
-  assert.deepEqual(view.servers.slice(2).map(x=>x.reason),['disabled','stdio','headers','headers','endpoint','endpoint']);
+  assert.deepEqual(view.servers.slice(2).map(x=>x.reason),['disabled','stdio','oauth','headers','headers','endpoint','endpoint']);
   assert(!JSON.stringify(view).includes('OMIT'));
   assert.deepEqual(nativeConnections({get(){}}),{available:false,servers:[]});
   assert.equal(selectTransport(['webhook'],{transport:'auto'}),undefined);

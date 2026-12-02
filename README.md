@@ -1,6 +1,6 @@
 # dsh-mcp-events
 
-V0.8 developer preview for Desktop 0.2.2-rc.5. Open Plugins → dsh-mcp-events → Included components → dsh-mcp-events. Save a connection and credential reference, discover events, then choose a Session, workspace and sandbox. Subscriptions start in observation mode unless you explicitly authorize a wake and its task. You can authorize creation of a missing Session. Pause preserves the cursor and queued work. History tracks delivery, the native turn outcome and an optional changed-file/required-text check separately.
+V0.9 developer preview for Desktop 0.2.2-rc.5. Open Plugins → dsh-mcp-events → Included components → dsh-mcp-events. Save a connection and credential reference, discover events, then choose a Session, workspace and sandbox. Subscriptions start in observation mode unless you explicitly authorize a wake and its task. You can authorize creation of a missing Session. Pause preserves the cursor and queued work. History tracks delivery, the native turn outcome and an optional changed-file/required-text check separately.
 
 V0.6 retains schema version 4 and updates query indexes. For rollback, stop the plugin and back up the database before upgrading. In-flight jobs retain the verification instructions originally sent to the host. A running Session keeps its slot after observation times out. Jobs sharing a verification file run sequentially.
 
@@ -8,7 +8,7 @@ V0.6 retains schema version 4 and updates query indexes. For rollback, stop the 
 
 ## Try a subscription safely
 
-1. Add a connection in the component settings. Enter an MCP URL or copy an eligible Streamable HTTP entry from the host. Save it, then test discovery. A named credential stays in the DSH credential store.
+1. Add a connection in the component settings. Enter an MCP URL or copy an eligible Streamable HTTP entry from the host. Save it, then test discovery. A named credential stays in the DSH credential store. For an independent local server, select **stdio**, enter an absolute executable and working directory, review the argument array and credential scope, then authorize the process. [Local server setup](docs/STDIO.md)
 2. Choose an advertised event, native Session and workspace. Keep wakes off for the first subscription. Configure the mapped fields, enter a sample and run the offline check before saving. A simulated eligible result describes the local policy for this sample. Actual delivery also requires upstream authorization, capacity and host permission.
 3. Open the receipt after an event arrives. A handed-off event can be traced to its native Session, with the turn number when confirmed by the host log. The troubleshooting panel prepares a shareable JSON summary before you download it.
 
@@ -29,7 +29,7 @@ From the source directory, run the following in PowerShell. The script builds a 
 ```powershell
 .\scripts\install.ps1
 # With a prebuilt archive (no npm pack step)
-.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.8.0-dev.1.tgz
+.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.9.0-dev.1.tgz
 ```
 
 Open Desktop once to initialize its profile. After its tasks finish, fully quit Desktop before installing. Installation defaults to the Desktop profile and enables zero subscriptions. To trial an isolated profile, open a fresh shell, set `DSH_HOME` to a new directory and add `-Profile sdk`. The SDK profile initializes automatically. A new Desktop home needs the Desktop initialization step.
@@ -54,7 +54,7 @@ V0.4 introduced schema-based Poll arguments, filtered field mapping and event pr
 Run the installer from a trusted checkout. Keep the previous tarball and its checksum. In Desktop, pause subscriptions and let in-flight tasks finish. Quit the host, save the profile's `cordis.patch.yml` and copy the private queue database and any SQLite sidecar files together before changing versions. Old routes load with their existing IDs, cursors and wake reservations. This preview uses queue schema 4.
 
 ```powershell
-.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.8.0-dev.1.tgz
+.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.9.0-dev.1.tgz
 .\scripts\install.ps1 -Action Verify
 # Select the previous trusted tarball to roll back the package
 .\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.7.0-dev.1.tgz

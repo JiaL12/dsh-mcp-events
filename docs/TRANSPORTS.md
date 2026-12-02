@@ -1,11 +1,11 @@
 # Delivery modes
 
-DeepSeek Harness Desktop 0.2.2-rc.5 · MCP Streamable HTTP 2026-07-28 · Events extension (SEP-3415, Beta).
+DeepSeek Harness Desktop 0.2.2-rc.5 · MCP 2026-07-28 over Streamable HTTP or authorized stdio · Events extension (SEP-3415, Beta).
 
 | Mode | Connection and recovery |
 | --- | --- |
 | Poll | Outbound requests use the last SQLite cursor. The server supplies the next interval and reports truncation. |
-| Push | One outbound HTTP POST to `events/stream` per subscription. The client incrementally decodes SSE, checks the request ID on notifications, and commits active, event and heartbeat cursors. Three missed granted heartbeat intervals close the stream. Reconnect uses jittered backoff and the last committed cursor. |
+| Push | One long-lived `events/stream` request per subscription. HTTP uses SSE. Local stdio multiplexes newline-delimited JSON-RPC on the shared child process. The client checks the request ID on notifications, and commits active, event and heartbeat cursors. Three missed granted heartbeat intervals close the stream. Reconnect uses jittered backoff and the last committed cursor. |
 | Webhook | An operator authorizes a callback URL, a dedicated loopback port and a signing credential. The client requests a lease, refreshes before its deadline, and attempts explicit unsubscribe on orderly shutdown. Abrupt exit relies on upstream expiration. |
 
 In the component settings, discover the event and choose its advertised delivery mode. Auto prefers Poll for existing subscriptions, then Push, then Webhook if callback settings exist. To switch an existing route, select it and edit **Delivery mode**. Preserve the subscription ID, event, arguments and worker policy. All modes commit event identity, projected payload and cursor in SQLite before the task worker can wake a Session. The deduplication key covers the subscription and upstream event ID. A server must supply stable IDs and compatible cursors across modes. An event with a null cursor has no replay guarantee. History distinguishes server-reported gaps and reconnects without a replay position. An unresolved callback teardown can leave a remote lease until expiration.
@@ -41,7 +41,7 @@ Example settings fragment (operator supplies actual values):
 }
 ```
 
-The plugin starts a loopback listener only when a Webhook route is explicitly configured and selected. TLS termination, public routing and DNS belong to the operator. Optional asymmetric server signatures, stdio streaming, automatic catalog-change subscriptions and dynamic OAuth are outside this preview. Verification identifies the delivering MCP server; it does not grant permissions to text in an event.
+The plugin starts a loopback listener only when a Webhook route is explicitly configured and selected. TLS termination, public routing and DNS belong to the operator. Optional asymmetric server signatures and dynamic OAuth remain outside the production transport. See [stdio](STDIO.md) and [catalog notifications](ECOSYSTEM.md) for additional connection options. Verification identifies the delivering MCP server; it does not grant permissions to text in an event.
 
 ## Reproduction
 
@@ -66,4 +66,4 @@ The Beta Cursor Lifecycle section makes an omitted cursor equivalent to null on 
 
 An occurrence requires object-valued data. Backlog pages with an advancing cursor drain immediately. A missing or repeated watermark on a backlog page preserves its events and applies the polling floor to avoid spinning. A finite Webhook grant can be shorter than 100 ms; an elapsed grant is unusable. The client requests a finite TTL, so a no-expiry grant is invalid for this request. Structured termination errors for a removed event or replaced schema trigger rediscovery and policy validation; revocation blocks the route. A malformed termination cannot disable a route.
 
-Scope: Streamable HTTP, bounded JSON/SSE, HMAC-v1 Webhooks. Push gaps use a fresh active frame. Webhook delivery timestamps can arrive out of order and never order local admission. No stdio transport, asymmetric signer, automatic catalog-change listener or general JSON Schema evaluator is provided. Unrecognized projection schemas fail closed. Resource caps and locally authorized credential, receiver and field restrictions still apply.
+Scope: Streamable HTTP, bounded JSON/SSE, HMAC-v1 Webhooks. Push gaps use a fresh active frame. Webhook delivery timestamps can arrive out of order and never order local admission. Local stdio supports Poll and Push. The editor subscribes to catalog changes when advertised. Asymmetric signers and general JSON Schema evaluation are outside the supported scope. Unrecognized projection schemas fail closed. Resource caps and locally authorized credential, receiver and field restrictions still apply.
