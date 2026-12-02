@@ -466,7 +466,7 @@ function RouteEditor({source,copy,connections,initialConnection,api,t,commit,clo
     fixed?h('p',{className:'muted'},t('editHint')):null,
     copy&&!draft.wake?h('p',{className:'muted'},t('copyWakeHint')):null,
     h('div',{className:'editorColumns'},h('div',{className:'sourceFields'},
-    h('h5',null,t('trigger')),
+    h('h5',null,t('trigger')),h('div',{className:'sourceInputs'},
     h('div',{className:'fields'},
       h('label',null,t('connection'),h('select',{disabled:fixed,value:draft.connection??'',onChange:e=>{selectEvent('');patch({connection:e.target.value});}},h('option',{value:''},source?.endpoint??t('select')),...connections.map(c=>h('option',{key:c.id},c.id)))),
       fixed?input('id','id',{disabled:true}):null),
@@ -476,8 +476,9 @@ function RouteEditor({source,copy,connections,initialConnection,api,t,commit,clo
     !draft.connection&&!source?.endpoint?h('p',null,t(connections.length?'pickSource':'noSource')):catalog===null&&!catalogError?h('p',{role:'status'},t('discovering')):null,
     catalog?.length===0&&draft.connection?h('p',null,t('noEvents')):null,
     h('div',{className:'fields'},h('label',null,t('event'),h('select',{disabled:fixed||!catalog?.length,value:draft.event??'',onChange:e=>selectEvent(e.target.value)},h('option',{value:''},t('select')),fixed&&draft.event&&!descriptor?h('option',{value:draft.event},draft.event):null,...(catalog??[]).map(e=>h('option',{key:e.name},e.name)))),
-      !fixed&&catalog?.some(d=>Object.hasOwn(presetInfo,d.name))?h('label',null,t('preset'),h('select',{value:preset,onChange:e=>{if(e.target.value)selectEvent(e.target.value,true);else setPreset('');}},h('option',{value:''},t('select')),...catalog.filter(d=>Object.hasOwn(presetInfo,d.name)).map(d=>h('option',{key:d.name,value:d.name},t('preset-'+d.name))))):null),
-    preset?h('p',{className:'muted'},t('upstream-'+preset)):null,
+      !fixed&&catalog?.some(d=>Object.hasOwn(presetInfo,d.name))?h('div',{className:'presetField'},
+        h('label',null,t('preset'),h('select',{value:preset,'aria-describedby':preset?actionGroup+'-preset':undefined,onChange:e=>{if(e.target.value)selectEvent(e.target.value,true);else setPreset('');}},h('option',{value:''},t('select')),...catalog.filter(d=>Object.hasOwn(presetInfo,d.name)).map(d=>h('option',{key:d.name,value:d.name},t('preset-'+d.name))))),
+        preset?h('small',{id:actionGroup+'-preset'},t('upstream-'+preset)):null):null),
     descriptor?.unsupported?h('p',{role:'alert'},descriptor.unsupported):null,
     fixed&&!validSchema?h('div',{className:'diagnostic'},h('strong',null,t('savedRule')),
       h('p',null,t('destination')+' · '+(source.wake?source.sessionId+' · '+source.workspace:t('observe-only'))),
@@ -488,13 +489,14 @@ function RouteEditor({source,copy,connections,initialConnection,api,t,commit,clo
       draft.event==='github.issues'?h('label',null,t('project'),h('input',{value:draft.issue?.repository??'',disabled:fixed,onChange:e=>patch({issue:{...draft.issue,repository:e.target.value}})})):null,
       !(draft.event==='github.issues'&&draft.issue)?h(SubscriptionArguments,{schema:descriptor.inputSchema,text:argsText,setText:v=>{setArgs(v);setPreview('');},disabled:fixed,t}):null,
       filterNote,
-      ):null),
+      ):null)),
     validSchema?h('div',{className:'actionFields'},
-      h('fieldset',{className:'formBody'},h('legend',null,t('eventAction')),h('div',{className:'segmented modeChoice'},
+      h('h5',{id:actionGroup+'-label'},t('eventAction')),h('div',{className:'actionInputs'},
+      h('div',{className:'segmented modeChoice',role:'radiogroup','aria-labelledby':actionGroup+'-label'},
         ...[false,true].map(wake=>h('label',{key:String(wake),className:'check'},
-          h('input',{type:'radio',name:actionGroup,checked:Boolean(draft.wake)===wake,onChange:()=>patch({wake,sandboxMode:draft.sandboxMode??'read-only'})}),t(wake?'wake':'observe-only'))))),
+          h('input',{type:'radio',name:actionGroup,checked:Boolean(draft.wake)===wake,onChange:()=>patch({wake,sandboxMode:draft.sandboxMode??'read-only'})}),t(wake?'wake':'observe-only')))),
       !draft.wake?h('small',null,t('recordHint')):h(React.Fragment,null,
-      h('h4',null,t('destination')),targetError?h('p',{className:'callout danger',role:'alert'},targetError):null,
+      targetError?h('p',{className:'callout danger',role:'alert'},targetError):null,
       h('fieldset',{className:'formBody'},h('legend',null,t('targetMethod')),h('div',{className:'segmented targetChoice'},
         ...['existing','dedicated','manual'].map(kind=>h('label',{key:kind},
           h('input',{type:'radio',name:targetGroup,checked:targetKind===kind,onChange:()=>switchTarget(kind)}),t('targetShort-'+kind))))),
@@ -521,7 +523,7 @@ function RouteEditor({source,copy,connections,initialConnection,api,t,commit,clo
       session?.hostMode&&session.hostMode!==draft.sandboxMode?h('p',{className:'callout warn',role:'status'},t('sandbox-mode-mismatch')):null,
       h('label',null,t('template'),h('textarea',{rows:3,maxLength:2000,value:draft.instruction??'',onChange:e=>patch({instruction:e.target.value})}))),
       draft.sessionId&&draft.wake&&!session&&!draft.createSession?h('small',null,t('missingSessionHint')):null,
-      ):null),
+      )):null),
     validSchema?h(React.Fragment,null,
       h('details',{className:'editor'},h('summary',null,t('fieldSettings'),fieldMeta?h('span',{className:'summaryMeta'},fieldMeta):null),
         !(draft.event==='github.issues'&&draft.issue)?h('label',null,t('filter'),h('textarea',{rows:3,value:argsText,disabled:fixed,onChange:e=>{setArgs(e.target.value);setPreview('');}})):null,
@@ -604,8 +606,8 @@ function EventHistory({id,title,api,t,epoch,navigate}) {
   }
   return h('section',null,h('div',{className:'historyHeading'},h('h4',null,t('history')),h('small',null,title||id)),
     h('form',{className:'actions',onSubmit:e=>{e.preventDefault();setQuery(search.trim());setPages([null]);}},
-      h('input',{type:'search','aria-label':t('search'),placeholder:t('search'),maxLength:128,value:search,onChange:e=>{setSearch(e.target.value);if(!e.target.value){setQuery('');setPages([null]);}}}),
-      h('button',{type:'submit'},t('findHistory')),h('select',{'aria-label':t('status'),value:status,onChange:e=>{setStatus(e.target.value);setPages([null]);}},
+      h('div',{className:'searchEntry'},h('input',{type:'search','aria-label':t('search'),placeholder:t('search'),maxLength:128,value:search,onChange:e=>{setSearch(e.target.value);if(!e.target.value){setQuery('');setPages([null]);}}}),
+        h('button',{type:'submit'},t('findHistory'))),h('select',{'aria-label':t('status'),value:status,onChange:e=>{setStatus(e.target.value);setPages([null]);}},
         ...['all','pending','dispatching','delivered','rejected','tracking','completed','failed','unknown','verified'].map(s=>h('option',{key:s,value:s},t(s))))),
     query||status!=='all'?h('button',{type:'button',className:'ghost',onClick:()=>{setSearch('');setQuery('');setStatus('all');setPages([null]);}},t('clearFilters')):null,
     error?h('div',{className:'actions'},h('p',{role:'alert'},error),h('button',{onClick:()=>reload(n=>n+1)},t('reloadHistory'))):null,!result&&!error?h('p',{role:'status'},t('working')):null,
@@ -697,7 +699,7 @@ function Connections({connections,routes,api,t,save,busy,ready,revision,startSub
       if(!connections.length&&!routes.length){expand(false);startSubscription(entry);}
     }catch(e){tell(e.message);}
   }
-  return h('details',{className:'editor',open:expanded,onToggle:e=>expand(e.currentTarget.open)},h('summary',null,t('connections'),' · ',connections.length),
+  return h('details',{className:'editor',open:expanded,onToggle:e=>expand(e.currentTarget.open)},h('summary',null,t('connections'),h('span',{className:'count'},connections.length)),
     ...connections.map(c=>h('div',{className:'route',key:c.id,tabIndex:-1,ref:el=>{if(el)entries.current.set(c.id,el);else entries.current.delete(c.id);}},h('div',null,h('strong',null,c.id),h('div',{className:'routeMeta'},c.stdio?'stdio':c.endpoint),testResult(c),dependencies(c.id).length?h('div',{className:'routeMeta'},t('deleteDependents'),...dependencies(c.id).map(id=>h('button',{key:id,type:'button',className:'routeName',onClick:()=>showRoute(id)},id))):null),
       h('div',{className:'actions'},h('button',{disabled:testing||busy,onClick:()=>test(c)},t('testConnection')),
         h('button',{disabled:busy||!ready||creating,onClick:()=>startSubscription(c)},t('subscribeHere')),
@@ -830,15 +832,19 @@ function Page({form,t,api,navigate}) {
       row.status==='cancelled'&&row.queue?.pending>0?h(PendingDisposition,{id:row.id,api,t,refresh:()=>refresh(n=>n+1)}):null,
       renderEditor(key,row));
   }
+  const connectionPanel=h(Connections,{key:'connections',connections,routes,api,t,save,busy,ready:ready&&!!api,revision:state?.revision,startSubscription:c=>openEditor(null,false,c),creating:!!editors.new,locate,onConnectionHealth,showRoute:id=>{pick(id);focusEntry(routeRefs.current.get(id));}});
   return h('div',{className:'mcp-events'},
-    h(Connections,{connections,routes,api,t,save,busy,ready:ready&&!!api,revision:state?.revision,startSubscription:c=>openEditor(null,false,c),creating:!!editors.new,locate,onConnectionHealth,showRoute:id=>{pick(id);focusEntry(routeRefs.current.get(id));}}),
+    h('header',{className:'heading pageHeading'},h('h3',null,t('eventSubscriptions'),rows?h('span',{className:'count'},rows.length):null),
+      h('div',{className:'actions'},button('refresh',()=>refresh(x=>x+1)),button('add',()=>openEditor(null),!ready||!api||!connections.length||!!editors.new))),
+    !connections.length?connectionPanel:null,
     h('div',{className:'ruleDesk'+(selected&&api&&!Object.keys(editors).length?' split':'')},
-    h('section',{className:'ruleList'},h('div',{className:'heading'},h('h4',null,t('subscriptions')),h('div',{className:'actions'},button('refresh',()=>refresh(x=>x+1)),button('add',()=>openEditor(null),!ready||!api||!connections.length||!!editors.new))),
+    h('section',{className:'ruleList','aria-label':t('subscriptions')},
       error?h('p',{role:'alert'},error):null,
       !rows&&!error?h('p',{role:'status'},t('working')):rows?.length===0?h('p',{className:'muted'},t(connections.length?'noRoutes':'noSource')):null,
       editors.new?h('div',{ref:newEditorRef},renderEditor('new')):null,
       ...(rows??[]).map(subscription)),
     selected&&api?h('div',{className:'historyPane',ref:historyRef},h(EventHistory,{key:selected.id,id:selected.id,title:ruleTitle(routes.find(r=>r.id===selected.id),t),api,t,epoch,navigate})):null),
+    connections.length?connectionPanel:null,
     api?h(DiagnosticReport,{api,t}):null,
     notice?h('p',{className:'notice',role:'status'},notice):null);
 }
@@ -958,6 +964,7 @@ Object.assign(words,{
   sending:['Connected','已连接'],cancelling:['Pausing','正在暂停'],resuming:['Resuming','正在恢复'],cooldown:['Waiting for the wake interval','等待唤醒间隔'], 'wake-limit':['Wake budget reached','已达到唤醒预算'],
 });
 Object.assign(words,{
+  eventSubscriptions:['Event subscriptions','事件订阅'],
   historyAction:['History','历史'],allowWrite:['Allow workspace writes','允许写入工作区'],
   'targetShort-existing':['Existing','已有会话'],'targetShort-dedicated':['Dedicated','新建专用'],'targetShort-manual':['Manual ID','手动 ID'],
   noExistingSessions:['No active Sessions listed. Choose Dedicated to create one on first delivery, or enter a Session ID manually.','当前没有可选的活跃会话。可选择「新建专用」在首次投递时创建，或手动填写会话 ID。'],
@@ -970,104 +977,179 @@ for(const [key,labels] of Object.entries(presetInfo)){
 words['task-resend.email.received']=words['task-email.received'];
 const dict = i=>Object.fromEntries(Object.entries(words).map(([key,value])=>[key,value[i]]));
 const css = `
-.mcp-events {color:inherit;font:inherit;max-width:60rem;line-height:1.55;min-width:0}
-.mcp-events section,.mcp-events details.editor {border-top:1px solid var(--dsw-alias-border-l2,color-mix(in srgb,currentColor 16%,transparent));padding:14px 0}
-.mcp-events h4,.mcp-events summary{font-size:1em;font-weight:600;margin:0 0 8px}.mcp-events summary{cursor:pointer}
-.mcp-events .route,.mcp-events .heading,.mcp-events .actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.mcp-events .heading,.mcp-events .route{justify-content:space-between}.mcp-events .route{padding:7px 0}
-.mcp-events button,.mcp-events input,.mcp-events select,.mcp-events textarea{font:inherit;color:inherit;border-radius:5px;border:1px solid color-mix(in srgb,currentColor 25%,transparent);background:var(--dsw-alias-bg-base,Canvas);color-scheme:inherit;padding:5px 9px}
-.mcp-events button{cursor:pointer;background:transparent}.mcp-events button:disabled{cursor:default;opacity:.5}
-.mcp-events .routeName{padding:3px 0;border:0;background:transparent;font-weight:540}.mcp-events .chosen{font-weight:650;color:var(--dsw-alias-brand-primary,inherit)}
-.mcp-events .routeMeta{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:2px;color:var(--dsw-alias-label-secondary,inherit);font-size:.88em}
-.mcp-events .signal{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--dsw-alias-label-tertiary,GrayText)}
-.mcp-events .signal:is(.polling,.sending,.connected){background:var(--ok)}
-.mcp-events .signal:is(.backoff,.cancelling,.resuming,.discovering){background:var(--warn)}
-.mcp-events .signal:is(.blocked,.failed){background:var(--danger)}
-.mcp-events .connStatus{display:flex;align-items:center;gap:.4rem}.mcp-events .connStatus.is-error{color:var(--danger)}
-.mcp-events button:hover:enabled{background:var(--dsw-alias-interactive-bg-hover,transparent)}.mcp-events :focus-visible{outline:2px solid var(--dsw-alias-brand-primary,Highlight);outline-offset:2px}
-.mcp-events .route>div{min-width:0;max-width:100%;overflow-wrap:anywhere}.mcp-events button{max-width:100%}.mcp-events .actions input,.mcp-events .actions select{min-width:0;max-width:100%}.mcp-events pre{max-width:100%}.mcp-events .route{min-height:40px}.mcp-events td:first-child{font-variant-numeric:tabular-nums;white-space:nowrap}.mcp-events th{font-weight:500;color:var(--dsw-alias-label-secondary,inherit)}
-.mcp-events .fields{margin:12px 0}.mcp-events .fields input,.mcp-events .fields select{min-width:0}.mcp-events summary{padding:3px 0}.mcp-events .muted,.mcp-events small{opacity:.72}
-.mcp-events table{width:100%;border-collapse:collapse;font-size:.92em}.mcp-events th,.mcp-events td{text-align:left;padding:6px 5px;vertical-align:top;border-bottom:1px solid color-mix(in srgb,currentColor 13%,transparent)}
-.mcp-events .scroll{overflow:auto}.mcp-events .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,195px),1fr));gap:8px 12px}
-.mcp-events label{display:flex;flex-direction:column;gap:3px}.mcp-events label.check{flex-direction:row;align-items:center}.mcp-events label.check input{width:auto}
-.mcp-events .notice{overflow-wrap:anywhere}.mcp-events .actions{margin:10px 0}.mcp-events code{font-size:.9em;overflow-wrap:anywhere} 
-.mcp-events pre{max-height:16rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--dsw-alias-bg-base,Canvas);padding:.55rem;font-size:.85em}
-.mcp-events .formBody{border:0;min-width:0;padding:0;margin:0}.mcp-events textarea{resize:vertical;max-width:100%;box-sizing:border-box}
-.mcp-events dl{display:grid;grid-template-columns:max-content minmax(8rem,1fr);gap:.2rem .6rem;margin:.5rem 0}.mcp-events dt{color:var(--dsw-alias-label-secondary,GrayText)}.mcp-events dd{margin:0;overflow-wrap:anywhere}
-.mcp-events :is(.callout,.diagnostic){margin:8px 0;font-size:.93em;line-height:1.5;overflow-wrap:anywhere}
-.mcp-events :is(.callout,.diagnostic).info{color:var(--dsw-alias-label-secondary,GrayText)}
-.mcp-events :is(.callout,.diagnostic).danger{color:var(--danger)}
-.mcp-events .diagnostic p{margin:.2em 0}.mcp-events .diagnostic[role=group]{border-top:1px solid var(--line);padding-top:10px}
-.mcp-events .dangerBtn{color:var(--danger);border-color:currentColor}.mcp-events fieldset:disabled{opacity:.7}
-.mcp-events .subscription{border-bottom:1px solid var(--line)}.mcp-events .subscription>details>summary{font-size:.88em;font-weight:400}
+.mcp-events {
+  --ink: var(--dsw-alias-label-primary, light-dark(#242d2e, #e1e6e5));
+  --muted: var(--dsw-alias-label-secondary, light-dark(#58676a, #acb8b8));
+  --line: var(--dsw-alias-border-l2, color-mix(in srgb, currentColor 13%, transparent));
+  --paper: var(--dsw-alias-bg-base, Canvas);
+  --surface: color-mix(in srgb, var(--ink) 4%, var(--paper));
+  --hover: var(--dsw-alias-interactive-bg-hover, color-mix(in srgb, var(--ink) 8%, var(--paper)));
+  --accent: var(--dsw-alias-brand-primary, light-dark(#206461, #96d0c8));
+  --ok: var(--dsw-alias-success, light-dark(#306847, #92d5ac));
+  --warn: var(--dsw-alias-warning, light-dark(#80561b, #ebc380));
+  --danger: var(--dsw-alias-danger, light-dark(#9d3936, #ffabaa));
+  container-type: inline-size;
+  max-width: 66rem;
+  min-width: 0;
+  padding: 16px clamp(4px,1.5%,16px);
+  color: var(--ink);
+  font: inherit;
+  font-family: "Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",system-ui,sans-serif;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
 
-.mcp-events{container-type:inline-size;--line:var(--dsw-alias-border-l2,color-mix(in srgb,currentColor 17%,transparent));--accent:var(--dsw-alias-brand-primary,light-dark(#4359aa,#a2b4ff));--ok:var(--dsw-alias-success,light-dark(#276849,#8ad4a9));--warn:var(--dsw-alias-warning,light-dark(#835916,#edc27d));--danger:var(--dsw-alias-danger,light-dark(#a73737,#ffabab));--wash:var(--dsw-alias-bg-secondary,color-mix(in srgb,currentColor 5%,transparent));--wash-hover:var(--dsw-alias-interactive-bg-hover,color-mix(in srgb,currentColor 8%,transparent))}
-.mcp-events .ruleDesk{display:grid;gap:20px;min-width:0}
-.mcp-events .ruleList,.mcp-events .historyPane{min-width:0}
-.mcp-events .ruleList>.heading,.mcp-events .historyHeading{min-height:42px;align-content:center;margin-bottom:12px}
-.mcp-events .heading h4,.mcp-events .historyHeading h4{font-size:1.16em;margin:0;line-height:1.3}
-.mcp-events .historyHeading small{display:block;overflow-wrap:anywhere}
-.mcp-events .heading .actions{margin:0}
-.mcp-events .subscription{padding:13px 0}
-.mcp-events .subscription.current>.ruleTop strong{color:var(--accent)}
-.mcp-events .ruleTop,.mcp-events .ruleContext,.mcp-events .receiptOutcome{display:flex;align-items:baseline;gap:6px 14px;flex-wrap:wrap;overflow-wrap:anywhere}
-.mcp-events .ruleTop{justify-content:space-between}.mcp-events .ruleTop strong{min-width:0}
-.mcp-events .ruleContext,.mcp-events .receiptOutcome,.mcp-events .receivedAt{font-size:.85em;color:var(--dsw-alias-label-secondary,inherit)}
-.mcp-events .subscription>.actions{margin:7px 0 0;gap:2px 7px}
-.mcp-events .subscription>.actions button,.mcp-events .op-refresh{border:0;padding:4px 5px;font-size:.9em}
-.mcp-events .subscription>.actions .op-delete{margin-inline-start:auto;color:var(--dsw-alias-label-secondary,inherit)}
-.mcp-events .subscription>.actions .op-delete:hover{color:var(--dsw-alias-danger,#b64239)}
-.mcp-events .op-add,.mcp-events .editorFooter button:last-child{background:var(--dsw-alias-label-primary,CanvasText);color:var(--dsw-alias-bg-base,Canvas);border-color:transparent;font-weight:600;padding-inline:14px}
-.mcp-events .op-add:hover:enabled,.mcp-events .editorFooter button:last-child:hover:enabled{background:var(--dsw-alias-label-primary,CanvasText);opacity:.85}
-.mcp-events .historyPane form{display:grid;grid-template-columns:minmax(5rem,1fr) auto auto;gap:5px}
-.mcp-events .receiptList{list-style:none;padding:0;margin:0}
-.mcp-events .receiptList li{padding:12px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
-.mcp-events .receiptList summary{margin:2px 0;font-weight:600}
-.mcp-events .receivedAt{font-variant-numeric:tabular-nums}
-.mcp-events .ruleEditor,.mcp-events .subscription>.ruleEditor{background:var(--dsw-alias-bg-base,Canvas);border:1px solid var(--line);border-radius:8px;padding:16px;min-width:0}
-.mcp-events .editorColumns{display:grid;gap:18px;margin:16px 0;min-width:0}
-.mcp-events .editorColumns>div{min-width:0}
-.mcp-events .editorColumns .sourceFields>.fields{grid-template-columns:1fr}
-.mcp-events .editorColumns h5,.mcp-events .editorColumns legend{font:inherit;font-weight:650;margin:0 0 8px;padding:0}
-.mcp-events .segmented{display:inline-flex;max-width:100%;box-sizing:border-box;gap:2px;border-radius:6px;padding:3px;margin:2px 0 6px;background:var(--wash)}
-.mcp-events .segmented label{position:relative;display:grid;place-items:center;text-align:center;padding:4px 9px;border:1px solid transparent;border-radius:4px;cursor:pointer;font-size:.92em}
-.mcp-events .segmented label:has(:checked){background:var(--dsw-alias-bg-base,Canvas);border-color:var(--line);box-shadow:0 1px 2px #0002;font-weight:600}
-.mcp-events .segmented input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:inherit}
-.mcp-events .segmented label:has(:focus-visible){outline:2px solid var(--accent);outline-offset:1px}
-.mcp-events input:read-only:not([type]){background:var(--wash);color:var(--dsw-alias-label-secondary,GrayText)}
-.mcp-events .pill{display:inline-block;border-radius:1em;padding:1px 7px;line-height:1.5;font-size:.94em;overflow-wrap:anywhere;max-width:100%;box-sizing:border-box;background:var(--wash)}
-.mcp-events .pill.accent{--ink:var(--accent)}.mcp-events .pill.ok{--ink:var(--ok)}.mcp-events .pill.warn{--ink:var(--warn)}.mcp-events .pill.danger{--ink:var(--danger)}
-.mcp-events .pill:not(.neutral){color:var(--ink);background:color-mix(in srgb,var(--ink) 10%,transparent)}
-.mcp-events .subscription>.actions .active{font-weight:600;text-decoration:underline;text-underline-offset:4px}
-.mcp-events .receiptMeta{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:4px 10px}
-.mcp-events .receiptOutcome{gap:4px}.mcp-events .receiptBody,.mcp-events .filterNote{padding:8px 10px;background:var(--wash);border-radius:5px}
-.mcp-events .receiptBody{border:1px solid var(--line);margin:5px 0}.mcp-events .receiptBody dl{grid-template-columns:fit-content(45%) minmax(0,1fr)}
-.mcp-events .techDetails{margin-top:8px}.mcp-events .filterNote{font-size:.9em;overflow-wrap:anywhere}
-.mcp-events .summaryMeta{display:inline-block;margin-inline-start:.8em;color:var(--dsw-alias-label-secondary,GrayText);font-size:.85em;font-weight:400}
-.mcp-events button.ghost{border:0;padding:2px 4px;margin-bottom:6px;color:var(--dsw-alias-label-secondary,GrayText)}
-.mcp-events .actionFields>label,.mcp-events .actionFields>small{display:block;margin:8px 0}
-.mcp-events .actionFields>label>select,.mcp-events .actionFields>label>textarea{display:block;width:100%;margin-top:4px}
-.mcp-events .sandboxField{display:grid;align-content:start;gap:3px;min-width:0}
-.mcp-events .fieldHeading{display:flex;align-items:baseline;justify-content:space-between;gap:2px 10px;flex-wrap:wrap}
-.mcp-events .fieldAction{padding:1px 0;border:0;border-radius:2px;color:var(--accent);font-size:.88em;text-decoration:underline;text-underline-offset:3px}
-.mcp-events .fieldAction:hover:enabled{background:transparent;text-decoration-thickness:2px}
-.mcp-events .sandboxField small{margin-top:2px;font-size:.88em;line-height:1.45}
-.mcp-events .editorFooter{display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--line);padding-top:12px}
-@container (min-width:48rem){
-  .mcp-events .ruleDesk.split{grid-template-columns:minmax(0,.95fr) minmax(0,1.05fr)}
-  .mcp-events .ruleDesk.split>.historyPane{border-inline-start:1px solid var(--line);padding-inline-start:20px}
-  .mcp-events .editorColumns:has(.actionFields){grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
-  .mcp-events .actionFields{border-inline-start:1px solid var(--line);padding-inline-start:18px}
+  & *, & *::after { box-sizing: border-box }
+  & :is(h3,h4,h5,p,fieldset,legend,ol) { margin: 0 }
+  & :is(h3,h4,h5,legend,strong) { font-weight: 600 }
+  & :is(.route,.heading,.actions,.ruleTop,.ruleContext,.routeMeta,.receiptMeta,.receiptOutcome,.fieldHeading,.connStatus) {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px;
+  }
+  & :is(.route,.heading,.ruleTop,.receiptMeta,.fieldHeading) { justify-content: space-between }
+  & .actions { margin-block: 10px }
+  & .heading .actions { margin: 0 }
+  & .pageHeading { padding: 0 0 17px; border-bottom: 1px solid var(--line) }
+  & .pageHeading h3 { display: flex; align-items: baseline; gap: 10px; font-size: 1.65em; letter-spacing: -.035em; line-height: 1.2 }
+  & .count { color: var(--muted); font-size: .82rem; font-weight: 450; font-variant-numeric: tabular-nums }
+  & :is(small,.muted,.routeMeta,.ruleContext,.receivedAt,.summaryMeta) { color: var(--muted) }
+  & small, & .routeMeta, & .ruleContext, & .receiptOutcome, & .connStatus { font-size: .88em }
+  & .signal { width: 6px; height: 6px; flex: none; background: var(--muted); border-radius: 50% }
+  & .signal:is(.polling,.sending,.connected) { background: var(--ok) }
+  & .signal:is(.backoff,.cancelling,.resuming,.discovering) { background: var(--warn) }
+  & .signal:is(.blocked,.failed) { background: var(--danger) }
+
+  & :is(button,input,select,textarea) { font: inherit; color: inherit; max-width: 100%; min-width: 0 }
+  & button { cursor: pointer; line-height: 1.35; border: 0; border-radius: 7px; padding: 6px 10px; background: var(--surface) }
+  & button:hover:enabled { background: var(--hover) }
+  & button:disabled, & :is(input,select,textarea):disabled { opacity: .54; cursor: default }
+  & :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+  & :is(input:not([type=radio],[type=checkbox]),select,textarea) {
+    background-color: var(--surface); border: 1px solid transparent; border-radius: 7px;
+    padding: 7px 10px; line-height: 1.4; min-height: 35px;
+  }
+  & :is(input:not([type=radio],[type=checkbox]),select,textarea):hover:enabled { border-color: var(--line) }
+  & select { cursor: pointer; text-overflow: ellipsis }
+  & textarea { width: 100%; resize: vertical }
+  & input:read-only:not([type]) { color: var(--muted) }
+  & label { display: flex; min-width: 0; flex-direction: column; gap: 5px }
+  & .check { flex-direction: row; align-items: center }
+  & .check input { flex: none; width: auto; accent-color: var(--accent) }
+  & :is(.routeName,.ghost,.op-refresh,.fieldAction) { background: transparent; color: var(--accent) }
+  & :is(.routeName,.fieldAction) { padding: 2px 0 }
+  & .fieldAction { font-size: .88em; text-decoration: underline; text-underline-offset: 3px }
+  & .op-add, & .editorFooter button:last-child { background: var(--ink); color: var(--paper); font-weight: 600; padding: 8px 15px }
+  & .op-add:hover:enabled, & .editorFooter button:last-child:hover:enabled { background: color-mix(in srgb,var(--ink) 86%,var(--paper)) }
+
+  & .ruleDesk { display: grid; gap: 22px; padding: 22px 0 }
+  & :is(.ruleList,.historyPane,.route>div,.editorColumns>div,.sourceInputs,.actionInputs) { min-width: 0 }
+  & .subscription { padding: 18px 0 }
+  & .subscription:first-child { padding-top: 4px }
+  & .subscription + .subscription { border-top: 1px solid var(--line) }
+  & .subscription.current > .ruleTop strong { color: var(--accent) }
+  & .ruleTop strong { font-size: 1.1em; letter-spacing: -.015em; font-weight: 600 }
+  & .ruleContext { margin-top: 5px; gap: 3px 10px }
+  & .subscription > .actions { margin: 9px 0 0 -5px; gap: 2px }
+  & .subscription > .actions button { background: transparent; font-size: .88em; color: var(--muted); padding: 4px 6px }
+  & .subscription > .actions .active { color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 4px }
+  & .subscription > .actions button:hover:enabled { color: var(--ink); background: var(--hover) }
+  & .subscription > .actions .op-delete { margin-inline-start: auto }
+  & .subscription > .actions .op-delete:hover:enabled, & .dangerBtn { color: var(--danger) }
+  & .historyPane { align-self: start; padding: 16px 18px; border-radius: 12px; background: var(--surface) }
+  & .historyHeading h4 { font-size: 1.23em; line-height: 1.3; letter-spacing: -.02em }
+  & .historyHeading small { display: block; margin-top: 3px }
+  & .historyPane form { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 6px; margin: 14px 0 }
+  & .searchEntry { min-width: 0; display: flex; align-items: center; padding-inline-end: 3px; background: var(--paper); border-radius: 7px }
+  & .searchEntry input { flex: 1; width: 0; background: transparent }
+  & .searchEntry button { padding: 4px 7px; font-size: .85em; background: transparent; color: var(--muted) }
+  & .historyPane form select { max-width: 10em; background-color: var(--paper) }
+  & .receiptList { list-style: none; padding: 0 }
+  & .receiptList li { padding: 11px 0; border-top: 1px solid var(--line) }
+  & .receiptList li:last-child { padding-bottom: 0 }
+  & .receivedAt { font-variant-numeric: tabular-nums }
+  & .receiptMeta, & .receiptOutcome { gap: 3px 9px }
+  & .receiptDetail > summary { margin-top: 4px; font-weight: 550; font-size: 1em }
+  & .receiptBody { margin-top: 8px; padding: 12px; border-radius: 8px; background: var(--paper) }
+  & .receiptBody .techDetails { margin-top: 8px }
+  & .pill { color: var(--muted); font-size: inherit }
+  & .pill.ok { color: var(--ok) }
+  & .pill.warn { color: var(--warn) }
+  & .pill.danger { color: var(--danger) }
+  & .pill.accent { color: var(--accent) }
+  & .pill + .pill::before { content: '·'; margin-inline-end: .5em; color: var(--muted) }
+
+  & details > summary { display: flex; align-items: baseline; gap: 8px; cursor: pointer; list-style: none; padding-block: 4px }
+  & summary::-webkit-details-marker { display: none }
+  & details > summary::after {
+    content: ''; flex: none; align-self: center; margin-inline: auto 3px;
+    width: 6px; height: 6px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0;
+    transform: rotate(45deg) translate(-1px,-1px);
+  }
+  & details[open] > summary::after { transform: rotate(225deg) }
+  & details.editor { padding: 10px 0; border-top: 1px solid var(--line) }
+  & details.editor[open] > summary { margin-bottom: 10px }
+  & > details.editor > summary { font-weight: 550 }
+  & .route { padding: 9px 0 }
+  & .formBody { padding: 0; border: 0; min-width: 0 }
+  & .ruleEditor { margin: 0 0 20px; width: 100% }
+  & .subscription > .ruleEditor { margin: 15px 0 0; border-top: 1px solid var(--line); padding-top: 15px }
+  & .ruleEditor > .heading h4 { font-size: 1.25em; letter-spacing: -.02em }
+  & .ruleEditor > .heading button, & .editorFooter button:first-child { background: transparent; color: var(--muted) }
+  & .editorColumns > div { display: grid; align-items: start; gap: 12px; padding: 19px 0 }
+  & .editorColumns > div + div { border-top: 1px solid var(--line) }
+  & .editorColumns h5 { margin-top: 2px; font-size: 1.05em }
+  & .sourceInputs, & .actionInputs { display: grid; gap: 10px 16px; align-items: start }
+  & .sourceInputs > *, & .actionInputs > * { min-width: 0 }
+  & .fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,200px),1fr)); gap: 10px 16px; margin: 12px 0 }
+  & .sourceInputs > .fields { display: contents }
+  & .actionInputs > .fields { margin: 0 }
+  & .fields:empty { display: none }
+  & :is(.sourceInputs,.actionInputs) :is(label,legend,.fieldHeading) { font-size: .95em }
+  & .fieldHeading label { font-size: inherit }
+  & .fieldHeading { gap: 3px 10px }
+  & .sandboxField, & .presetField { display: grid; gap: 5px }
+  & .sandboxField small { line-height: 1.45 }
+  & .actionInputs legend { margin-bottom: 5px; padding: 0 }
+  & .segmented { display: inline-flex; justify-self: start; align-items: stretch; max-width: 100%; gap: 2px; padding: 3px; border-radius: 8px; background: var(--surface) }
+  & .segmented label { position: relative; display: grid; place-items: center; cursor: pointer; padding: 4px 10px; border-radius: 5px; color: var(--muted) }
+  & .segmented label:has(:checked) { background: var(--paper); color: var(--ink); font-weight: 600; box-shadow: 0 1px 3px #0002 }
+  & .segmented input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit }
+  & .segmented label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px }
+  & .filterNote { font-size: .9em; color: var(--muted) }
+  & .filterNote code { margin-inline-start: 4px; color: var(--ink) }
+  & .summaryMeta { margin-inline-start: auto; text-align: end; font-size: .84em; font-weight: 400 }
+  & summary:has(.summaryMeta)::after { margin-inline-start: 2px }
+  & .editorFooter { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px }
+  & :is(.callout,.diagnostic,.notice) { font-size: .93em; margin: 8px 0 }
+  & :is(.callout,.diagnostic).info { color: var(--muted) }
+  & :is(.callout,.diagnostic).danger, & .connStatus.is-error, & [role=alert] { color: var(--danger) }
+  & .diagnostic[role=group] { border-top: 1px solid var(--line); padding-top: 10px }
+  & .diagnostic p { margin: 3px 0 }
+  & pre { max-height: 16rem; max-width: 100%; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface); border-radius: 7px; padding: 10px }
+  & :is(code,pre) { font-size: .9em }
+  & dl { display: grid; grid-template-columns: fit-content(45%) minmax(0,1fr); gap: 4px 10px; margin: 8px 0 }
+  & dt { color: var(--muted) }
+  & dd { margin: 0 }
 }
-@container (max-width:47.99rem){
-  .mcp-events .actionFields{border-top:1px solid var(--line);padding-top:14px}
+@container (min-width: 44rem) {
+  .mcp-events .ruleDesk.split { grid-template-columns: minmax(0,.96fr) minmax(0,1.04fr); column-gap: 30px }
+  .mcp-events .editorColumns > div { grid-template-columns: minmax(7rem,.26fr) minmax(0,1fr); gap: 24px }
+  .mcp-events .sourceInputs { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .mcp-events .sourceInputs > :not(.fields) { grid-column: 1/-1 }
 }
-@container (max-width:26rem){
-  .mcp-events .subscription{padding:10px 4px}.mcp-events .subscription>.actions{gap:2px}.mcp-events .subscription>.actions button{white-space:nowrap;padding:4px;font-size:.86em}
-  .mcp-events .segmented label{padding:4px 6px}
-  .mcp-events .historyPane form{grid-template-columns:minmax(0,1fr) auto}
-  .mcp-events .historyPane form select{grid-column:1/-1}
-  .mcp-events .ruleEditor,.mcp-events .subscription>.ruleEditor{padding:10px}
+@container (max-width: 26rem) {
+  .mcp-events .pageHeading { gap: 8px }
+  .mcp-events .pageHeading h3 { font-size: 1.4em }
+  .mcp-events .pageHeading .actions { gap: 2px }
+  .mcp-events .pageHeading .actions { margin-inline-start: auto }
+  .mcp-events .op-add { padding-inline: 9px }
+  .mcp-events .subscription > .actions button { padding: 4px; white-space: nowrap }
+  .mcp-events .historyPane { padding: 14px 10px }
+  .mcp-events .historyPane form { grid-template-columns: minmax(0,1fr) minmax(0,auto) }
+  .mcp-events .historyPane form select { max-width: 8.5em }
+  .mcp-events .segmented label { padding: 4px 7px }
+}
+@media (forced-colors: active) {
+  .mcp-events :is(button,input,select,textarea), .mcp-events .segmented label:has(:checked) { outline: 1px solid ButtonText }
+  .mcp-events :focus-visible { outline: 2px solid Highlight }
 }
 `;
 
