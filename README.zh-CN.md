@@ -33,7 +33,7 @@ V0.3 验收使用 GitHub 对真实测试 Issue 的重新投递。DeepSeek Flash 
 3. 在 DSH 凭证库或启动宿主的环境中设置 `BRIDGE_MCP_SECRET`。要读取 Issue 正文，需为专用 Session 配置限定仓库和 Issue 编号的只读工具，并限定报告写入位置。查看[权限说明](SECURITY.md)和[真实链路验收步骤](docs/LIVE.md)。
 4. 用内置 CLI 执行 `plugin --profile desktop list dsh-mcp-events --depth 0` 核对版本。重新打开 Desktop，在插件页查看运行状态，等首次 Poll 游标建立再创建测试 Issue。检查报告中的编号和正文特有事实。
 
-可信宿主代码可通过 `ctx.get('dshMcpEvents').status()` 查看队列，用 `cancel(id)` 暂停并保留待处理事件，或用 `resume(id)` 恢复。先暂停订阅并清空在途工作，再编辑授权策略。切换事件来源或目标会话需要使用新 ID。卸载时先移除该规则，再执行 `dsh plugin --profile desktop remove dsh-mcp-events`。SQLite 历史保留在指定目录。Node 24 下运行 `npm test` 可验证可靠性。[恢复机制](docs/ARCHITECTURE.md) · [本地 Demo](docs/DEMO.md)
+可信宿主代码可通过 `ctx.get('dshMcpEvents').status()` 查看队列，用 `cancel(id)` 暂停并保留待处理事件，或用 `resume(id)` 恢复。等排队和在途任务结束后暂停订阅，再编辑授权策略。切换事件来源或目标会话需要使用新 ID。卸载时先移除该规则，再执行 `dsh plugin --profile desktop remove dsh-mcp-events`。SQLite 历史保留在指定目录。Node 24 下运行 `npm test` 可验证可靠性。[恢复机制](docs/ARCHITECTURE.md) · [本地 Demo](docs/DEMO.md)
 
 V0.4 引入 Schema 驱动的轮询订阅、字段映射、条件过滤和事件预览。[配置说明](docs/GENERIC.md) · [三个场景示例](demo/scenarios.json)
 
