@@ -1,3 +1,4 @@
+import {catalogUpdates} from './catalog-watch.js';
 import manifest from '../package.json' with {type:'json'};
 import {readStream} from './stream.js';
 import {validOccurrence} from './event-data.js';
@@ -184,34 +185,51 @@ export function eventsClient(endpoint, options = {}) {
     return answer.result;
   }
 
-  return {
-    async discover(signal, rejected = () => {}) {
-      const discover = await request('server/discover', {}, signal);
-      if (!record(discover.capabilities?.extensions?.[extension])) throw new McpError('EVENTS_NOT_ADVERTISED');
-      const catalog = new Map();
-      const pages = new Set();
-      let cursor;
-      for (let page = 0; page < 32; page++) {
-        const result = await request('events/list', cursor === undefined ? {} : {cursor}, signal);
-        if (result.resultType !== 'complete' || !Array.isArray(result.events)) throw new McpError('INVALID_EVENT_CATALOG');
-        for (const event of result.events) {
-          if (!record(event) || !validEventName(event.name) || !Array.isArray(event.delivery)) {
-            rejected('INVALID_EVENT_DESCRIPTOR');continue;
-          }
-          if(catalog.size>=256) throw new McpError('CATALOG_SIZE_LIMIT');
-          if (catalog.has(event.name)) throw new McpError('DUPLICATE_EVENT_DESCRIPTOR');
-          try {
-            catalog.set(event.name, {name: event.name, delivery: event.delivery,inputSchema:event.inputSchema,payloadSchema:event.payloadSchema, routing: routingParameters(event.inputSchema)});
-          } catch (error) {
-            rejected(error instanceof McpError ? error.code : 'INVALID_EVENT_SCHEMA');
-          }
+  async function capabilities(signal) {
+    const reply=await request('server/discover',{},signal);
+    const caps=reply.capabilities?.extensions?.[extension];
+    if (!record(caps)) throw new McpError('EVENTS_NOT_ADVERTISED');
+    return caps;
+  }
+
+  async function list(signal,rejected) {
+    const catalog = new Map();
+    const pages = new Set();
+    let cursor;
+    for (let page = 0; page < 32; page++) {
+      const result = await request('events/list', cursor === undefined ? {} : {cursor}, signal);
+      if (result.resultType !== 'complete' || !Array.isArray(result.events)) throw new McpError('INVALID_EVENT_CATALOG');
+      for (const event of result.events) {
+        if (!record(event) || !validEventName(event.name) || !Array.isArray(event.delivery)) {
+          rejected('INVALID_EVENT_DESCRIPTOR');continue;
         }
-        if (result.nextCursor === undefined) return catalog;
-        cursor = result.nextCursor;
-        if (typeof cursor !== 'string' || cursor.length > 4096 || pages.has(cursor)) throw new McpError('INVALID_CATALOG_CURSOR');
-        pages.add(cursor);
+        if(catalog.size>=256) throw new McpError('CATALOG_SIZE_LIMIT');
+        if (catalog.has(event.name)) throw new McpError('DUPLICATE_EVENT_DESCRIPTOR');
+        try {
+          catalog.set(event.name, {name: event.name, delivery: event.delivery,inputSchema:event.inputSchema,payloadSchema:event.payloadSchema, routing: routingParameters(event.inputSchema)});
+        } catch (error) {
+          rejected(error instanceof McpError ? error.code : 'INVALID_EVENT_SCHEMA');
+        }
       }
-      throw new McpError('CATALOG_PAGE_LIMIT');
+      if (result.nextCursor === undefined) return catalog;
+      cursor = result.nextCursor;
+      if (typeof cursor !== 'string' || cursor.length > 4096 || pages.has(cursor)) throw new McpError('INVALID_CATALOG_CURSOR');
+      pages.add(cursor);
+    }
+    throw new McpError('CATALOG_PAGE_LIMIT');
+  }
+
+  return {
+    async discover(signal,rejected=()=>{}) {
+      await capabilities(signal);
+      return list(signal,rejected);
+    },
+    async *watchCatalog(signal,rejected=()=>{}) {
+      const caps=await capabilities(signal);
+      const snapshot=()=>list(AbortSignal.any([signal,AbortSignal.timeout(15000)]),rejected);
+      yield await snapshot();
+      if (caps.listChanged!==true || signal.aborted) return;
+      yield* catalogUpdates({signal,snapshot,request,ackTimeout:requestTimeout});
     },
     subscribe(d,args,delivery,cursor,signal) {
       return request('events/subscribe',{name:d.name,arguments:args,delivery,cursor,maxAgeMs:options.maxAgeMs,ttlMs:3600000},signal,eventHeaders(d,args));

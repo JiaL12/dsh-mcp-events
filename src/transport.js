@@ -1,3 +1,4 @@
+import {selectTransport} from './delivery-mode.js';
 import {createHash} from 'node:crypto';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {McpError,validateOccurrence} from './mcp.js';
@@ -29,7 +30,7 @@ export async function acquire(state,{client,secret,preference,store,note,errorCo
           }
           const modes=descriptor?.delivery??[];
           state.availableModes=modes.filter(m=>['poll','push','webhook'].includes(m));
-          state.transport=preference.transport==='auto'?['poll','push',...(preference.webhook?['webhook']:[])].find(m=>modes.includes(m)):preference.transport;
+          state.transport=selectTransport(modes,preference);
           if(!modes.includes(state.transport))throw new McpError('TRANSPORT_UNAVAILABLE');
         }
         function commit(result,deliveryIds=[]){
