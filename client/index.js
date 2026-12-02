@@ -352,6 +352,7 @@ function RouteEditor({source,copy,connections,initialConnection,api,t,commit,clo
   const actionGroup=React.useId(),targetGroup=React.useId();
   const generatedId=(draft.event||'events').replace(/[^a-zA-Z0-9._-]+/g,'-').slice(0,80)+'-'+suffix;
   const workspaceList=React.useId();
+  const sandboxId=React.useId(),sandboxSelect=React.useRef(null);
   const patch=fields=>{setDraft(old=>({...old,...fields}));setPreview('');setError('');};
   useEffect(()=>{
     const controller=new AbortController();
@@ -454,6 +455,7 @@ function RouteEditor({source,copy,connections,initialConnection,api,t,commit,clo
   const filterNote=filterText?h('div',{className:'filterNote'},t('activeFilters'),' ',h('code',null,filterText)):null;
   const writingPreset=['monitor.alert','research.experiment.completed'].includes(draft.event) &&
     [presetRoute(draft.event).instruction,...words['task-'+draft.event]].includes(draft.instruction);
+  const needsWrite=(draft.verify?.file||writingPreset)&&draft.sandboxMode==='read-only';
   function switchTarget(kind){
     setTargetKind(kind);
     patch({createSession:kind==='dedicated',sessionId:kind==='dedicated'?'events-'+suffix:'',workspace:'',sandboxMode:'read-only'});
@@ -506,11 +508,17 @@ function RouteEditor({source,copy,connections,initialConnection,api,t,commit,clo
       targetKind==='dedicated'?h('details',null,h('summary',null,t('session')),input('sessionId','session')):null,
       h('div',{className:'fields'},targetKind==='manual'?input('sessionId','session'):null,
         input('workspace','workspace',{list:workspaceList,readOnly:targetKind==='existing'}),h('datalist',{id:workspaceList},...(targets?.workspaces??[]).map(w=>h('option',{key:w,value:w}))),
-        h('label',null,t('mode'),h('select',{value:draft.sandboxMode,onChange:e=>patch({sandboxMode:e.target.value})},...['read-only','workspace-write'].map(v=>h('option',{key:v,value:v},t(v)))))),
+        h('div',{className:'sandboxField'},
+          h('div',{className:'fieldHeading'},h('label',{htmlFor:sandboxId},t('mode')),
+            needsWrite?h('button',{type:'button',className:'fieldAction',onClick:()=>{
+              patch({sandboxMode:'workspace-write'});sandboxSelect.current?.focus();
+            }},t('allowWrite')):null),
+          h('select',{id:sandboxId,ref:sandboxSelect,'aria-describedby':needsWrite?sandboxId+'-hint':undefined,value:draft.sandboxMode,onChange:e=>patch({sandboxMode:e.target.value})},
+            ...['read-only','workspace-write'].map(v=>h('option',{key:v,value:v},t(v)))),
+          needsWrite?h('small',{id:sandboxId+'-hint'},t('readOnlyReport')):null)),
       conflict?h('div',{className:'callout danger',role:'alert'},t('sessionWorkspace')+' '+session.workspace,' ',action('useWorkspace',()=>patch({workspace:session.workspace}))):null,
       session?h('small',null,t('hostPermission')+' · '+(session.hostMode?(Object.hasOwn(words,session.hostMode)?t(session.hostMode):session.hostMode):t('checkedAtDelivery'))):null,
       session?.hostMode&&session.hostMode!==draft.sandboxMode?h('p',{className:'callout warn',role:'status'},t('sandbox-mode-mismatch')):null,
-      (draft.verify?.file||writingPreset)&&draft.sandboxMode==='read-only'?h('div',{className:'callout warn'},h('p',null,t('readOnlyReport')),action('allowWrite',()=>patch({sandboxMode:'workspace-write'}))):null,
       h('label',null,t('template'),h('textarea',{rows:3,maxLength:2000,value:draft.instruction??'',onChange:e=>patch({instruction:e.target.value})}))),
       draft.sessionId&&draft.wake&&!session&&!draft.createSession?h('small',null,t('missingSessionHint')):null,
       ):null),
@@ -930,7 +938,7 @@ Object.assign(words,{
   modeComparison:['Host / subscription permissions','宿主权限 / 订阅权限'],
   MISSING_OR_INVALID_BEARER:['DSH could not supply this bearer. Check its saved credential name and value, then test again.','DSH 无法提供此 Bearer。请核对宿主中保存的凭证名称与值，再点「测试连接」。'],
   pauseToEdit:['Pause to apply changes. After saving, resume when ready.','保存修改前需暂停本条订阅。保存后可点击「恢复」继续处理事件。'],pauseHere:['Pause this subscription','暂停本条订阅'],
-  readOnlyReport:['This sandbox only allows reading files. A task that writes a report needs workspace write access in both the subscription and the host Session.','当前沙箱只允许读取文件。如果任务要生成报告，请在订阅和宿主会话中都选择允许写入工作区的权限。'],
+  readOnlyReport:['Saving the report requires write access here and in the destination Session.','保存报告需要写入权限，目标会话也须允许写入。'],
   movePending:['Send the waiting events to this destination when I resume','恢复后，将尚未交接的待投递事件发往此目标'],
   'target-in-flight':['Wait for the existing handoff to finish before changing its destination.','已有任务正在交接或仍占用会话，请等它结束后再修改目标。'],
   'session-directory-mismatch':['The Session directory differs from the subscription. Edit its destination.','会话目录与订阅目录不同，请在本条订阅中编辑投递目标。'],
@@ -986,11 +994,12 @@ const css = `
 .mcp-events pre{max-height:16rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--dsw-alias-bg-base,Canvas);padding:.55rem;font-size:.85em}
 .mcp-events .formBody{border:0;min-width:0;padding:0;margin:0}.mcp-events textarea{resize:vertical;max-width:100%;box-sizing:border-box}
 .mcp-events dl{display:grid;grid-template-columns:max-content minmax(8rem,1fr);gap:.2rem .6rem;margin:.5rem 0}.mcp-events dt{color:var(--dsw-alias-label-secondary,GrayText)}.mcp-events dd{margin:0;overflow-wrap:anywhere}
-.mcp-events :is(.callout,.diagnostic){--tone:var(--accent);background:color-mix(in srgb,var(--tone) 7%,transparent);border-inline-start:3px solid var(--tone);padding:7px 10px;margin:8px 0;overflow-wrap:anywhere}
-.mcp-events :is(.callout,.diagnostic) p{margin:0}.mcp-events .callout p+button{margin-block-start:6px}
-.mcp-events :is(.callout,.diagnostic).warn{--tone:var(--warn)}.mcp-events :is(.callout,.diagnostic).danger{--tone:var(--danger)}
-.mcp-events .dangerBtn{color:var(--danger);border-color:currentColor}.mcp-events .diagnostic p{margin:0}.mcp-events fieldset:disabled{opacity:.7}
-.mcp-events .subscription{padding:8px 0 12px;border-bottom:1px solid var(--dsw-alias-border-l2,GrayText)}.mcp-events .subscription>details>summary{font-size:.88em;font-weight:400}.mcp-events .subscription>.formBody{border-inline-start:2px solid var(--dsw-alias-border-l2,GrayText);padding-inline-start:12px}
+.mcp-events :is(.callout,.diagnostic){margin:8px 0;font-size:.93em;line-height:1.5;overflow-wrap:anywhere}
+.mcp-events :is(.callout,.diagnostic).info{color:var(--dsw-alias-label-secondary,GrayText)}
+.mcp-events :is(.callout,.diagnostic).danger{color:var(--danger)}
+.mcp-events .diagnostic p{margin:.2em 0}.mcp-events .diagnostic[role=group]{border-top:1px solid var(--line);padding-top:10px}
+.mcp-events .dangerBtn{color:var(--danger);border-color:currentColor}.mcp-events fieldset:disabled{opacity:.7}
+.mcp-events .subscription{border-bottom:1px solid var(--line)}.mcp-events .subscription>details>summary{font-size:.88em;font-weight:400}
 
 .mcp-events{container-type:inline-size;--line:var(--dsw-alias-border-l2,color-mix(in srgb,currentColor 17%,transparent));--accent:var(--dsw-alias-brand-primary,light-dark(#4359aa,#a2b4ff));--ok:var(--dsw-alias-success,light-dark(#276849,#8ad4a9));--warn:var(--dsw-alias-warning,light-dark(#835916,#edc27d));--danger:var(--dsw-alias-danger,light-dark(#a73737,#ffabab));--wash:var(--dsw-alias-bg-secondary,color-mix(in srgb,currentColor 5%,transparent));--wash-hover:var(--dsw-alias-interactive-bg-hover,color-mix(in srgb,currentColor 8%,transparent))}
 .mcp-events .ruleDesk{display:grid;gap:20px;min-width:0}
@@ -999,8 +1008,8 @@ const css = `
 .mcp-events .heading h4,.mcp-events .historyHeading h4{font-size:1.16em;margin:0;line-height:1.3}
 .mcp-events .historyHeading small{display:block;overflow-wrap:anywhere}
 .mcp-events .heading .actions{margin:0}
-.mcp-events .subscription{padding:13px 12px;border-inline-start:3px solid transparent}
-.mcp-events .subscription.current{border-inline-start-color:var(--accent);background:var(--wash)}
+.mcp-events .subscription{padding:13px 0}
+.mcp-events .subscription.current>.ruleTop strong{color:var(--accent)}
 .mcp-events .ruleTop,.mcp-events .ruleContext,.mcp-events .receiptOutcome{display:flex;align-items:baseline;gap:6px 14px;flex-wrap:wrap;overflow-wrap:anywhere}
 .mcp-events .ruleTop{justify-content:space-between}.mcp-events .ruleTop strong{min-width:0}
 .mcp-events .ruleContext,.mcp-events .receiptOutcome,.mcp-events .receivedAt{font-size:.85em;color:var(--dsw-alias-label-secondary,inherit)}
@@ -1029,7 +1038,7 @@ const css = `
 .mcp-events .pill{display:inline-block;border-radius:1em;padding:1px 7px;line-height:1.5;font-size:.94em;overflow-wrap:anywhere;max-width:100%;box-sizing:border-box;background:var(--wash)}
 .mcp-events .pill.accent{--ink:var(--accent)}.mcp-events .pill.ok{--ink:var(--ok)}.mcp-events .pill.warn{--ink:var(--warn)}.mcp-events .pill.danger{--ink:var(--danger)}
 .mcp-events .pill:not(.neutral){color:var(--ink);background:color-mix(in srgb,var(--ink) 10%,transparent)}
-.mcp-events .subscription>.actions .active{background:var(--wash-hover);font-weight:600}
+.mcp-events .subscription>.actions .active{font-weight:600;text-decoration:underline;text-underline-offset:4px}
 .mcp-events .receiptMeta{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:4px 10px}
 .mcp-events .receiptOutcome{gap:4px}.mcp-events .receiptBody,.mcp-events .filterNote{padding:8px 10px;background:var(--wash);border-radius:5px}
 .mcp-events .receiptBody{border:1px solid var(--line);margin:5px 0}.mcp-events .receiptBody dl{grid-template-columns:fit-content(45%) minmax(0,1fr)}
@@ -1038,6 +1047,11 @@ const css = `
 .mcp-events button.ghost{border:0;padding:2px 4px;margin-bottom:6px;color:var(--dsw-alias-label-secondary,GrayText)}
 .mcp-events .actionFields>label,.mcp-events .actionFields>small{display:block;margin:8px 0}
 .mcp-events .actionFields>label>select,.mcp-events .actionFields>label>textarea{display:block;width:100%;margin-top:4px}
+.mcp-events .sandboxField{display:grid;align-content:start;gap:3px;min-width:0}
+.mcp-events .fieldHeading{display:flex;align-items:baseline;justify-content:space-between;gap:2px 10px;flex-wrap:wrap}
+.mcp-events .fieldAction{padding:1px 0;border:0;border-radius:2px;color:var(--accent);font-size:.88em;text-decoration:underline;text-underline-offset:3px}
+.mcp-events .fieldAction:hover:enabled{background:transparent;text-decoration-thickness:2px}
+.mcp-events .sandboxField small{margin-top:2px;font-size:.88em;line-height:1.45}
 .mcp-events .editorFooter{display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--line);padding-top:12px}
 @container (min-width:48rem){
   .mcp-events .ruleDesk.split{grid-template-columns:minmax(0,.95fr) minmax(0,1.05fr)}

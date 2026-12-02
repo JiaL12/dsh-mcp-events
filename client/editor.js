@@ -99,6 +99,7 @@ function RouteEditor({source,copy,connections,initialConnection,api,t,commit,clo
   const actionGroup=React.useId(),targetGroup=React.useId();
   const generatedId=(draft.event||'events').replace(/[^a-zA-Z0-9._-]+/g,'-').slice(0,80)+'-'+suffix;
   const workspaceList=React.useId();
+  const sandboxId=React.useId(),sandboxSelect=React.useRef(null);
   const patch=fields=>{setDraft(old=>({...old,...fields}));setPreview('');setError('');};
   useEffect(()=>{
     const controller=new AbortController();
@@ -201,6 +202,7 @@ function RouteEditor({source,copy,connections,initialConnection,api,t,commit,clo
   const filterNote=filterText?h('div',{className:'filterNote'},t('activeFilters'),' ',h('code',null,filterText)):null;
   const writingPreset=['monitor.alert','research.experiment.completed'].includes(draft.event) &&
     [presetRoute(draft.event).instruction,...words['task-'+draft.event]].includes(draft.instruction);
+  const needsWrite=(draft.verify?.file||writingPreset)&&draft.sandboxMode==='read-only';
   function switchTarget(kind){
     setTargetKind(kind);
     patch({createSession:kind==='dedicated',sessionId:kind==='dedicated'?'events-'+suffix:'',workspace:'',sandboxMode:'read-only'});
@@ -253,11 +255,17 @@ function RouteEditor({source,copy,connections,initialConnection,api,t,commit,clo
       targetKind==='dedicated'?h('details',null,h('summary',null,t('session')),input('sessionId','session')):null,
       h('div',{className:'fields'},targetKind==='manual'?input('sessionId','session'):null,
         input('workspace','workspace',{list:workspaceList,readOnly:targetKind==='existing'}),h('datalist',{id:workspaceList},...(targets?.workspaces??[]).map(w=>h('option',{key:w,value:w}))),
-        h('label',null,t('mode'),h('select',{value:draft.sandboxMode,onChange:e=>patch({sandboxMode:e.target.value})},...['read-only','workspace-write'].map(v=>h('option',{key:v,value:v},t(v)))))),
+        h('div',{className:'sandboxField'},
+          h('div',{className:'fieldHeading'},h('label',{htmlFor:sandboxId},t('mode')),
+            needsWrite?h('button',{type:'button',className:'fieldAction',onClick:()=>{
+              patch({sandboxMode:'workspace-write'});sandboxSelect.current?.focus();
+            }},t('allowWrite')):null),
+          h('select',{id:sandboxId,ref:sandboxSelect,'aria-describedby':needsWrite?sandboxId+'-hint':undefined,value:draft.sandboxMode,onChange:e=>patch({sandboxMode:e.target.value})},
+            ...['read-only','workspace-write'].map(v=>h('option',{key:v,value:v},t(v)))),
+          needsWrite?h('small',{id:sandboxId+'-hint'},t('readOnlyReport')):null)),
       conflict?h('div',{className:'callout danger',role:'alert'},t('sessionWorkspace')+' '+session.workspace,' ',action('useWorkspace',()=>patch({workspace:session.workspace}))):null,
       session?h('small',null,t('hostPermission')+' · '+(session.hostMode?(Object.hasOwn(words,session.hostMode)?t(session.hostMode):session.hostMode):t('checkedAtDelivery'))):null,
       session?.hostMode&&session.hostMode!==draft.sandboxMode?h('p',{className:'callout warn',role:'status'},t('sandbox-mode-mismatch')):null,
-      (draft.verify?.file||writingPreset)&&draft.sandboxMode==='read-only'?h('div',{className:'callout warn'},h('p',null,t('readOnlyReport')),action('allowWrite',()=>patch({sandboxMode:'workspace-write'}))):null,
       h('label',null,t('template'),h('textarea',{rows:3,maxLength:2000,value:draft.instruction??'',onChange:e=>patch({instruction:e.target.value})}))),
       draft.sessionId&&draft.wake&&!session&&!draft.createSession?h('small',null,t('missingSessionHint')):null,
       ):null),
