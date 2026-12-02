@@ -91,12 +91,12 @@ function RouteEditor({source,copy,connections,initialConnection,api,t,commit,clo
   const [draft,setDraft]=useState(()=>routeDraft(source,initialConnection??(connections.length===1?connections[0].id:''),copy));
   const [targetKind,setTargetKind]=useState(draft.createSession?'dedicated':'existing');
   const [catalog,setCatalog]=useState(null),[catalogError,showCatalogError]=useState(''),[epoch,reload]=useState(0);
-  const [targets,setTargets]=useState({sessions:[],workspaces:[]}),[targetError,showTargetError]=useState('');
+  const [targets,setTargets]=useState(null),[targetError,showTargetError]=useState('');
   const [argsText,setArgs]=useState(()=>JSON.stringify(draft.arguments??{},null,2));
   const [sample,setSample]=useState(''),[sampleMode,setSampleMode]=useState('data'),[preview,setPreview]=useState('');
   const [error,setError]=useState(''),[preset,setPreset]=useState('');
   const [suffix]=useState(()=>crypto.randomUUID().slice(-12));
-  const actionGroup=React.useId();
+  const actionGroup=React.useId(),targetGroup=React.useId();
   const generatedId=(draft.event||'events').replace(/[^a-zA-Z0-9._-]+/g,'-').slice(0,80)+'-'+suffix;
   const workspaceList=React.useId();
   const patch=fields=>{setDraft(old=>({...old,...fields}));setPreview('');setError('');};
@@ -128,13 +128,13 @@ function RouteEditor({source,copy,connections,initialConnection,api,t,commit,clo
   },[draft.connection,source,epoch,api]);
   useEffect(()=>{
     if(!draft.wake)return;
-    let active=true;showTargetError('');
+    let active=true;setTargets(null);showTargetError('');
     api.targets().then(v=>{if(active)setTargets(v);},e=>{if(active)showTargetError(e.message);});
     return()=>{active=false;};
   },[api,draft.wake]);
   const descriptor=catalog?.find(e=>e.name===draft.event);
   const validSchema=descriptor&&!descriptor.unsupported;
-  const session=targets.sessions.find(s=>s.id===draft.sessionId);
+  const session=targets?.sessions.find(s=>s.id===draft.sessionId);
   const sameDirectory=(a,b)=>/^[A-Za-z]:[\\/]/.test(a)&&/^[A-Za-z]:[\\/]/.test(b)
     ? a.replaceAll('/','\\').replace(/\\+$/,'').toLowerCase()===b.replaceAll('/','\\').replace(/\\+$/,'').toLowerCase()
     : a===b;
@@ -187,6 +187,18 @@ function RouteEditor({source,copy,connections,initialConnection,api,t,commit,clo
   }
   const filters=draft.projection?.where??[];
   const filterText=filters.map(c=>c.path+' '+({eq:'=',gte:'≥',lte:'≤'}[c.op])+' '+String(c.value)).join(' · ');
+  const fieldMeta=[
+    outputNames.length&&outputNames.length+' '+t('fieldCount'),
+    filters.length&&filters.length+' '+t('filterCount'),
+  ].filter(Boolean).join(' · ');
+  const advancedMeta=[
+    draft.transport&&draft.transport!=='auto'&&draft.transport,
+    draft.verify?.file&&t('verifyActive'),
+    draft.maxWakes!=null&&t('maxWakesShort')+' '+draft.maxWakes,
+    draft.maxAgeMs>0&&t('maxAge')+' · '+draft.maxAgeMs,
+    (schedule.by||schedule.merge||schedule.priority||schedule.expiresMs)&&t('advanced'),
+  ].filter(Boolean).join(' · ');
+  const filterNote=filterText?h('div',{className:'filterNote'},t('activeFilters'),' ',h('code',null,filterText)):null;
   const writingPreset=['monitor.alert','research.experiment.completed'].includes(draft.event) &&
     [presetRoute(draft.event).instruction,...words['task-'+draft.event]].includes(draft.instruction);
   function switchTarget(kind){
@@ -203,7 +215,7 @@ function RouteEditor({source,copy,connections,initialConnection,api,t,commit,clo
     h('div',{className:'fields'},
       h('label',null,t('connection'),h('select',{disabled:fixed,value:draft.connection??'',onChange:e=>{selectEvent('');patch({connection:e.target.value});}},h('option',{value:''},source?.endpoint??t('select')),...connections.map(c=>h('option',{key:c.id},c.id)))),
       fixed?input('id','id',{disabled:true}):null),
-    catalogError?h('div',{role:'alert'},t('catalogUnavailable')+' '+(draft.connection||source?.id||''),' ',action('retryCatalog',()=>reload(n=>n+1)),
+    catalogError?h('div',{className:'callout danger',role:'alert'},t('catalogUnavailable')+' '+(draft.connection||source?.id||''),' ',action('retryCatalog',()=>reload(n=>n+1)),
       connections.some(c=>c.id===draft.connection)?action('sourceSetup',()=>showConnection(draft.connection)):null,
       h('details',null,h('summary',null,t('technical')),Object.hasOwn(words,catalogError)?t(catalogError):catalogError)):null,
     !draft.connection&&!source?.endpoint?h('p',null,t(connections.length?'pickSource':'noSource')):catalog===null&&!catalogError?h('p',{role:'status'},t('discovering')):null,
@@ -214,46 +226,49 @@ function RouteEditor({source,copy,connections,initialConnection,api,t,commit,clo
     descriptor?.unsupported?h('p',{role:'alert'},descriptor.unsupported):null,
     fixed&&!validSchema?h('div',{className:'diagnostic'},h('strong',null,t('savedRule')),
       h('p',null,t('destination')+' · '+(source.wake?source.sessionId+' · '+source.workspace:t('observe-only'))),
-      filterText?h('p',null,t('activeFilters')+' · '+filterText):null,
+      filterNote,
       source.arguments?h('details',null,h('summary',null,t('arguments')),h('pre',null,JSON.stringify(source.arguments,null,2))):null,
       h('p',null,t('savedRuleHint'))):null,
     validSchema?h(React.Fragment,null,
       draft.event==='github.issues'?h('label',null,t('project'),h('input',{value:draft.issue?.repository??'',disabled:fixed,onChange:e=>patch({issue:{...draft.issue,repository:e.target.value}})})):null,
       !(draft.event==='github.issues'&&draft.issue)?h(SubscriptionArguments,{schema:descriptor.inputSchema,text:argsText,setText:v=>{setArgs(v);setPreview('');},disabled:fixed,t}):null,
-      filterText?h('small',null,t('activeFilters')+' · '+filterText):null,
+      filterNote,
       ):null),
     validSchema?h('div',{className:'actionFields'},
-      h('fieldset',{className:'formBody'},h('legend',null,t('eventAction')),h('div',{className:'actions modeChoice'},
+      h('fieldset',{className:'formBody'},h('legend',null,t('eventAction')),h('div',{className:'segmented modeChoice'},
         ...[false,true].map(wake=>h('label',{key:String(wake),className:'check'},
           h('input',{type:'radio',name:actionGroup,checked:Boolean(draft.wake)===wake,onChange:()=>patch({wake,sandboxMode:draft.sandboxMode??'read-only'})}),t(wake?'wake':'observe-only'))))),
       !draft.wake?h('small',null,t('recordHint')):h(React.Fragment,null,
-      h('h4',null,t('destination')),targetError?h('p',{role:'alert'},targetError):null,
-      h('label',null,t('targetMethod'),h('select',{value:targetKind,onChange:e=>switchTarget(e.target.value)},
-        ...['existing','dedicated','manual'].map(kind=>h('option',{key:kind,value:kind},t('target-'+kind))))),
+      h('h4',null,t('destination')),targetError?h('p',{className:'callout danger',role:'alert'},targetError):null,
+      h('fieldset',{className:'formBody'},h('legend',null,t('targetMethod')),h('div',{className:'segmented targetChoice'},
+        ...['existing','dedicated','manual'].map(kind=>h('label',{key:kind},
+          h('input',{type:'radio',name:targetGroup,checked:targetKind===kind,onChange:()=>switchTarget(kind)}),t('targetShort-'+kind))))),
+      h('small',{className:'muted'},t('target-'+targetKind)),
+      targetKind==='existing'&&targets?.sessions.length===0&&!targetError?h('p',{className:'callout info'},t('noExistingSessions')):null,
       targetKind==='existing'?h('label',null,t('chooseSession'),h('select',{value:draft.sessionId??'',onChange:e=>{
-        const target=targets.sessions.find(s=>s.id===e.target.value);
+        const target=targets?.sessions.find(s=>s.id===e.target.value);
         patch({sessionId:target?.id??'',workspace:target?.workspace??'',sandboxMode:'read-only',createSession:false});
       }},h('option',{value:''},t('select')),draft.sessionId&&!session?h('option',{value:draft.sessionId},draft.sessionId):null,
-      ...targets.sessions.map(s=>h('option',{value:s.id,key:s.id},(s.title?s.title+' ('+s.id+')':s.id)+' · '+s.workspace)))):null,
+      ...(targets?.sessions??[]).map(s=>h('option',{value:s.id,key:s.id},(s.title?s.title+' ('+s.id+')':s.id)+' · '+s.workspace)))):null,
       targetKind==='dedicated'?h('details',null,h('summary',null,t('session')),input('sessionId','session')):null,
       h('div',{className:'fields'},targetKind==='manual'?input('sessionId','session'):null,
-        input('workspace','workspace',{list:workspaceList,readOnly:targetKind==='existing'}),h('datalist',{id:workspaceList},...targets.workspaces.map(w=>h('option',{key:w,value:w}))),
+        input('workspace','workspace',{list:workspaceList,readOnly:targetKind==='existing'}),h('datalist',{id:workspaceList},...(targets?.workspaces??[]).map(w=>h('option',{key:w,value:w}))),
         h('label',null,t('mode'),h('select',{value:draft.sandboxMode,onChange:e=>patch({sandboxMode:e.target.value})},...['read-only','workspace-write'].map(v=>h('option',{key:v,value:v},t(v)))))),
-      conflict?h('div',{role:'alert'},t('sessionWorkspace')+' '+session.workspace,' ',action('useWorkspace',()=>patch({workspace:session.workspace}))):null,
+      conflict?h('div',{className:'callout danger',role:'alert'},t('sessionWorkspace')+' '+session.workspace,' ',action('useWorkspace',()=>patch({workspace:session.workspace}))):null,
       session?h('small',null,t('hostPermission')+' · '+(session.hostMode?(Object.hasOwn(words,session.hostMode)?t(session.hostMode):session.hostMode):t('checkedAtDelivery'))):null,
-      session?.hostMode&&session.hostMode!==draft.sandboxMode?h('p',{role:'status'},t('sandbox-mode-mismatch')):null,
-      (draft.verify?.file||writingPreset)&&draft.sandboxMode==='read-only'?h('p',{role:'status'},t('readOnlyReport')):null,
+      session?.hostMode&&session.hostMode!==draft.sandboxMode?h('p',{className:'callout warn',role:'status'},t('sandbox-mode-mismatch')):null,
+      (draft.verify?.file||writingPreset)&&draft.sandboxMode==='read-only'?h('div',{className:'callout warn'},h('p',null,t('readOnlyReport')),action('allowWrite',()=>patch({sandboxMode:'workspace-write'}))):null,
       h('label',null,t('template'),h('textarea',{rows:3,maxLength:2000,value:draft.instruction??'',onChange:e=>patch({instruction:e.target.value})}))),
       draft.sessionId&&draft.wake&&!session&&!draft.createSession?h('small',null,t('missingSessionHint')):null,
       ):null),
     validSchema?h(React.Fragment,null,
-      h('details',{className:'editor'},h('summary',null,t('fieldSettings')),
+      h('details',{className:'editor'},h('summary',null,t('fieldSettings'),fieldMeta?h('span',{className:'summaryMeta'},fieldMeta):null),
         !(draft.event==='github.issues'&&draft.issue)?h('label',null,t('filter'),h('textarea',{rows:3,value:argsText,disabled:fixed,onChange:e=>{setArgs(e.target.value);setPreview('');}})):null,
       h('details',{className:'editor'},h('summary',null,t('inputFields')),h('pre',null,JSON.stringify(descriptor.inputSchema,null,2))),
       h('details',{className:'editor'},h('summary',null,t('mapping')),
         h('label',{className:'check'},h('input',{type:'checkbox',checked:!!draft.projection,onChange:e=>patch({projection:e.target.checked?{fields:{},where:[]}:undefined})}),t('customMapping')),
         draft.projection?h(ProjectionEditor,{projection:draft.projection,schema:descriptor.payloadSchema,update:v=>patch({projection:v}),t}):null)),
-      h('details',{className:'editor'},h('summary',null,t('advancedOptions')),
+      h('details',{className:'editor'},h('summary',null,t('advancedOptions'),advancedMeta?h('span',{className:'summaryMeta'},advancedMeta):null),
         !fixed?input('id','id',{maxLength:128,placeholder:generatedId}):null,
         h('div',{className:'fields'},h('label',null,t('transport'),h('select',{value:draft.transport??'auto',onChange:e=>patch({transport:e.target.value})},...['auto',...descriptor.delivery].map(v=>h('option',{key:v},v)))),
           h('label',null,t('maxWakes'),h('input',{type:'number',min:1,max:100,step:1,value:draft.maxWakes??'',onChange:e=>patch({maxWakes:e.target.value===''?undefined:Number(e.target.value)})})),
@@ -270,9 +285,9 @@ function RouteEditor({source,copy,connections,initialConnection,api,t,commit,clo
         h('div',{className:'actions'},h('select',{'aria-label':t('sampleFormat'),value:sampleMode,onChange:e=>{setSampleMode(e.target.value);setPreview('');}},h('option',{value:'data'},t('payload')),h('option',{value:'envelope'},t('envelope'))),action('preview',previewSample,!sample)),
         preview?h('pre',{role:'status'},preview):null,
         h(DryRun,{api,t,assemble,descriptor,sample,format:sampleMode,stamp:JSON.stringify([draft,descriptor,argsText,sample,sampleMode])})),
-      error?h('p',{role:'alert'},error):null,
-      needsPause?h('p',null,t('pauseToEdit'),' ',action('pauseHere',pause,['cancelling','resuming'].includes(row?.status))):null,
-      missing.length?h('p',null,t('missingFields')+' · '+missing.map(([,label])=>t(label)).join(' · ')):null,
-      pending?h('label',{className:'check'},h('input',{type:'checkbox',checked:approved===signature,onChange:e=>approve(e.target.checked?signature:'')}),t('movePending')+' ('+row.queue.pending+')'):null,
+      error?h('p',{className:'callout danger',role:'alert'},error):null,
+      needsPause?h('p',{className:'callout warn'},t('pauseToEdit'),' ',action('pauseHere',pause,['cancelling','resuming'].includes(row?.status))):null,
+      missing.length?h('p',{className:'callout info'},t('missingFields')+' · '+missing.map(([,label])=>t(label)).join(' · ')):null,
+      pending?h('label',{className:'check callout warn'},h('input',{type:'checkbox',checked:approved===signature,onChange:e=>approve(e.target.checked?signature:'')}),t('movePending')+' ('+row.queue.pending+')'):null,
       h('div',{className:'editorFooter'},action('cancel',close),action('save',async()=>{try{await commit(assemble());}catch(e){setError(Object.hasOwn(words,e.message)?t(e.message):e.message);}},needsPause||(draft.wake&&!!conflict)||(pending&&approved!==signature)||missing.length>0))):null);
 }

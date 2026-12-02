@@ -4,7 +4,11 @@ function ruleTitle(route,t){
   const subject=Object.values(route.arguments??{}).find(value=>typeof value==='string'&&value.trim());
   return subject?name+' · '+subject.slice(0,64):name;
 }
-function Connections({connections,routes,api,t,save,busy,ready,revision,startSubscription,creating,locate,showRoute}) {
+function focusEntry(entry){
+  entry?.focus({preventScroll:true});
+  entry?.scrollIntoView({block:'nearest'});
+}
+function Connections({connections,routes,api,t,save,busy,ready,revision,startSubscription,creating,locate,showRoute,onConnectionHealth}) {
   const [draft,setDraft]=useState(null),[editing,setEditing]=useState(false),[confirm,setConfirm]=useState('');
   const [argsText,setArgs]=useState('[]'),[envText,setEnv]=useState('{}'),[approved,approve]=useState(false);
   function launchField(field,value){approve(false);setDraft(old=>({...old,stdio:{...old.stdio,[field]:value}}));}
@@ -15,7 +19,7 @@ function Connections({connections,routes,api,t,save,busy,ready,revision,startSub
   useEffect(()=>{
     if(!locate)return;
     expand(true);
-    const frame=requestAnimationFrame(()=>entries.current.get(locate.id)?.focus());
+    const frame=requestAnimationFrame(()=>focusEntry(entries.current.get(locate.id)));
     return ()=>cancelAnimationFrame(frame);
   },[locate]);
   const initialized=React.useRef(false);
@@ -42,15 +46,16 @@ function Connections({connections,routes,api,t,save,busy,ready,revision,startSub
     let report;
     try{report={value:await api.testConnection(connection.id)};}
     catch(error){report={error:error.message};}
+    onConnectionHealth(connection.id,!report.error);
     setReports(previous=>({...previous,[connection.id]:{...report,binding,at:new Date().toLocaleTimeString()}}));
     setTesting(false);
   }
   function testResult(connection){
-    if(testing===connection.id)return h('small',{role:'status'},t('working'));
+    if(testing===connection.id)return h('small',{className:'connStatus',role:'status'},h('i',{className:'signal discovering','aria-hidden':true}),t('working'));
     const report=reports[connection.id];
     if(!report||report.binding!==signature(connection))return null;
     const v=report.value;
-    return h('small',{role:report.error?'alert':'status'},(report.error&&(Object.hasOwn(words,report.error)?t(report.error):report.error))??(t('connected')+' · '+v.events+' '+t(v.events===1?'oneEvent':'eventTypes')+' · '+v.modes.join(', ')+' · '+v.elapsedMs+' ms'),' · ',report.at);
+    return h('small',{className:'connStatus '+(report.error?'is-error':'is-ok'),role:report.error?'alert':'status'},h('i',{className:'signal '+(report.error?'failed':'connected'),'aria-hidden':true}),(report.error&&(Object.hasOwn(words,report.error)?t(report.error):report.error))??(t('connected')+' · '+v.events+' '+t(v.events===1?'oneEvent':'eventTypes')+' · '+v.modes.join(', ')+' · '+v.elapsedMs+' ms'),' · ',report.at);
   }
   async function persist(){
     try {
@@ -63,7 +68,7 @@ function Connections({connections,routes,api,t,save,busy,ready,revision,startSub
       if(!entry.bearerRef)delete entry.bearerRef;
       await api.validateConnection(entry);
       await save('connections',editing?connections.map(c=>c.id===entry.id?entry:c):[...connections,entry],base);
-      forget(entry.id);setDraft(null);tell(t('ok'));
+      onConnectionHealth(entry.id,true);forget(entry.id);setDraft(null);tell(t('ok'));
       if(!connections.length&&!routes.length){expand(false);startSubscription(entry);}
     }catch(e){tell(e.message);}
   }
@@ -74,7 +79,7 @@ function Connections({connections,routes,api,t,save,busy,ready,revision,startSub
         h('button',{disabled:busy||!ready||dependencies(c.id).length>0,title:dependencies(c.id).length>0?t('connectionInUse'):undefined,onClick:()=>open(c)},t('edit')),
         h('button',{disabled:busy||!ready||dependencies(c.id).length>0,title:dependencies(c.id).length>0?t('connectionInUse'):undefined,onClick:async()=>{
           if(confirm!==c.id){setConfirm(c.id);setBase(revision);return;}
-          try {await save('connections',connections.filter(v=>v.id!==c.id),base);forget(c.id);setConfirm('');tell(t('ok'));}catch(e){tell(e.message);}
+          try {await save('connections',connections.filter(v=>v.id!==c.id),base);onConnectionHealth(c.id,false);forget(c.id);setConfirm('');tell(t('ok'));}catch(e){tell(e.message);}
         }},t(confirm===c.id?'confirm':'drop')),confirm===c.id?h('button',{onClick:()=>setConfirm('')},t('cancel')):null))),
     draft?h('fieldset',{className:'formBody',disabled:busy||!ready},
       !editing?h('label',null,t('carrier'),h('select',{value:draft.stdio?'stdio':'http',onChange:e=>{
@@ -99,6 +104,10 @@ function Page({form,t,api,navigate}) {
   const [editors,setEditors]=useState({}),[remove,setRemove]=useState(null);
   const historyRef=React.useRef(null);
   const routeRefs=React.useRef(new Map());
+  const [preferredConnection,setPreferredConnection]=useState('');
+  function onConnectionHealth(id,ok){
+    setPreferredConnection(previous=>ok?id:previous===id?'':previous);
+  }
   const [locate,setLocate]=useState(null);
   const newEditorRef=React.useRef(null);
   useEffect(()=>{if(editors.new)newEditorRef.current?.scrollIntoView({block:'nearest'});},[editors.new]);
@@ -108,7 +117,8 @@ function Page({form,t,api,navigate}) {
   function openEditor(source,copy=false,preferred){
     // First-connection save may finish before the host publishes the new form value.
     const available=preferred&&!connections.some(c=>c.id===preferred.id)?[...connections,preferred]:connections;
-    setEditors(old=>({...old,[draftKey(source)]:{source,copy,connections:available,initialConnection:preferred?.id}}));
+    const initialConnection=source?undefined:preferred?.id??connections.find(c=>c.id===preferredConnection)?.id;
+    setEditors(old=>({...old,[draftKey(source)]:{source,copy,connections:available,initialConnection}}));
     tell('');setRemove(null);
   }
   function closeEditor(key){setEditors(old=>{const next={...old};delete next[key];return next;});}
@@ -126,7 +136,7 @@ function Page({form,t,api,navigate}) {
   async function act(fn){if(busy)return;setBusy(true);tell('');try{await fn();refresh(n=>n+1);}catch(e){tell(String(e.message??e));}finally{setBusy(false);}}
   const selected=rows?.find(r=>r.id===picked)??rows?.[0];
   const label=k=>k&&Object.hasOwn(words,k)?t(k):String(k??t('none'));
-  function button(key,fn,disabled=false){return h('button',{type:'button',className:'op-'+key,disabled:busy||disabled,onClick:fn},t(key));}
+  function button(key,fn,disabled=false,style=''){return h('button',{type:'button',className:'op-'+key+' '+style,disabled:busy||disabled,onClick:fn},t(key));}
   async function commit(editor,draft) {
     if(busy)return;
     setBusy(true);
@@ -169,24 +179,24 @@ function Page({form,t,api,navigate}) {
         setRemove({...review,error:t('removalSaveFailed')});
       }
     }
-    return h('article',{className:'subscription'+(selected?.id===row.id?' current':''),key:row.id,'aria-label':row.id,tabIndex:-1,ref:el=>{if(el)routeRefs.current.set(row.id,el);else routeRefs.current.delete(row.id);}},
+    return h('article',{className:'subscription'+(selected?.id===row.id?' current':''),key:row.id,onClick:e=>{if(!e.target.closest('button,input,select,textarea,a,summary,label,fieldset,.diagnostic'))pick(row.id);},'aria-label':row.id,tabIndex:-1,ref:el=>{if(el)routeRefs.current.set(row.id,el);else routeRefs.current.delete(row.id);}},
       h('div',{className:'ruleTop'},h('strong',{title:row.id},ruleTitle(route,t)??row.id),
         h('span',{className:'routeMeta'},h('i',{className:'signal '+row.status,'aria-hidden':true}),label(row.status))),
       h('div',{className:'ruleContext'},route?.connection?h('span',null,t('connection')+' · '+route.connection):null,
-        h('span',null,route?.wake?t('session')+' · '+row.sessionId:t('observe-only'))),
+        route?.wake?h(React.Fragment,null,h('span',{className:'pill accent'},t('session')+' · '+row.sessionId),h('span',{className:'pill neutral'},label(route.sandboxMode??'read-only'))):h('span',{className:'pill neutral'},t('observe-only'))),
         h('div',{className:'actions'},
           row.status==='blocked'?button('pause',()=>act(()=>api.pause(row.id))):null,
           button(paused?'resume':'pause',()=>act(async()=>{if(!await api[paused?'resume':'pause'](row.id))throw Error(t('stale'));})),
           route?button('edit',()=>openEditor(route),!ready||!!editors[key]):null,
-          button('history',()=>{pick(row.id);historyRef.current?.scrollIntoView({block:'start'});}),
+          h('button',{type:'button',className:'op-history'+(selected?.id===row.id?' active':''),'aria-label':t('history'),'aria-current':selected?.id===row.id||undefined,disabled:busy,onClick:()=>{pick(row.id);historyRef.current?.scrollIntoView({block:'start'});}},t('historyAction')),
           route?button('duplicate',()=>openEditor(route,true),!ready||!!editors[key]):null,
           route?button('delete',()=>act(preview),!ready||!!editors[key]||!!review):null),
-      review?h('div',{className:'diagnostic',role:'group','aria-label':t('delete')+' '+row.id},
+      review?h('div',{className:'diagnostic '+(review.error||review.blocked?'danger':review.events?'warn':'info'),role:'group','aria-label':t('delete')+' '+row.id},
         h('strong',null,t('delete')+' '+row.id),
         h('p',null,review.error||t(review.blocked?'removalHeld':review.events?'removalQueued':'removalClean').replace('{n}',String(review.events))),
         h('div',{className:'actions'},review.blocked||review.error?button('refresh',()=>act(preview)):
-          button(review.events?'skipAndRemove':'confirm',()=>act(finish),!ready),button('cancel',()=>setRemove(null)))):null,
-      row.lastError||row.waiting||row.activation||row.gaps||row.possibleGaps?h('div',{className:'diagnostic'},...[
+          button(review.events?'skipAndRemove':'confirm',()=>act(finish),!ready,'dangerBtn'),button('cancel',()=>setRemove(null)))):null,
+      row.lastError||row.waiting||row.activation||row.gaps||row.possibleGaps?h('div',{className:'diagnostic '+(row.lastError||row.status==='blocked'?'danger':row.waiting||row.gaps||row.possibleGaps?'warn':'info')},...[
         row.lastError&&label(row.lastError),row.waiting&&label(row.waiting),
         row.hostMode&&route&&t('modeComparison')+' · '+label(row.hostMode)+' / '+label(route.sandboxMode),
         row.waiting==='wake-limit'&&t('budgetHelp'),row.activation&&label(row.activation),
@@ -196,7 +206,7 @@ function Page({form,t,api,navigate}) {
       renderEditor(key,row));
   }
   return h('div',{className:'mcp-events'},
-    h(Connections,{connections,routes,api,t,save,busy,ready:ready&&!!api,revision:state?.revision,startSubscription:c=>openEditor(null,false,c),creating:!!editors.new,locate,showRoute:id=>routeRefs.current.get(id)?.focus()}),
+    h(Connections,{connections,routes,api,t,save,busy,ready:ready&&!!api,revision:state?.revision,startSubscription:c=>openEditor(null,false,c),creating:!!editors.new,locate,onConnectionHealth,showRoute:id=>{pick(id);focusEntry(routeRefs.current.get(id));}}),
     h('div',{className:'ruleDesk'+(selected&&api&&!Object.keys(editors).length?' split':'')},
     h('section',{className:'ruleList'},h('div',{className:'heading'},h('h4',null,t('subscriptions')),h('div',{className:'actions'},button('refresh',()=>refresh(x=>x+1)),button('add',()=>openEditor(null),!ready||!api||!connections.length||!!editors.new))),
       error?h('p',{role:'alert'},error):null,
