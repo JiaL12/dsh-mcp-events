@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync} from 'node:fs';
+import {mkdtempSync,realpathSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {join,relative} from 'node:path';
 import test from 'node:test';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {start} from '../src/index.js';
@@ -153,7 +153,7 @@ test('unloaded and missing sessions use distinct activation paths and archived s
     let creates=0,resolves=0;
     const controller={async resolveAgent(){resolves++;if(mode==='forbidden')return {error:{code:'session/owned'}};
       return mode==='missing'&&!creates?{error:{code:'session/not-found'}}:{agent};},
-      async create({sessionId,cwd}){assert.equal(sessionId,'target');assert.equal(cwd.toLowerCase(),c.subscriptions[0].workspace.toLowerCase());creates++;}};
+      async create({sessionId,cwd}){assert.equal(sessionId,'target');assert.equal(relative(cwd,realpathSync.native(c.subscriptions[0].workspace)),'');creates++;}};
     const previous=h.ctx.get;h.ctx.get=n=>n==='sessionController'?controller:n==='workspaceRegistry'?{archivedSessionIds:mode==='archived'?['target']:[]}:previous(n);
     const runtime=start(h.ctx,c,transport());t.after(()=>runtime.dispose());
     await until(()=>runtime.status().subscriptions[0].queue.pending||h.sends.length);
