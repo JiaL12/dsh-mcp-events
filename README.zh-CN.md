@@ -52,7 +52,7 @@ dsh plugin --profile desktop list dsh-mcp-events --depth 0
 3. 在 DSH 凭证库或启动宿主的环境中设置 `BRIDGE_MCP_SECRET`。要读取 Issue 正文，需为专用 Session 配置限定仓库和 Issue 编号的只读工具，并限定报告写入位置。查看[权限说明](SECURITY.md)和[真实链路验收步骤](docs/LIVE.md)。
 4. 用内置 CLI 执行 `plugin --profile desktop list dsh-mcp-events --depth 0` 核对版本。重新打开 Desktop，在插件页查看运行状态，等首次 Poll 游标建立再创建测试 Issue。检查报告中的编号和正文特有事实。
 
-可信宿主代码可通过 `ctx.get('dshMcpEvents').status()` 查看队列，用 `cancel(id)` 暂停并保留待处理事件，或用 `resume(id)` 恢复。等排队和在途任务结束后暂停订阅，再编辑授权策略。切换事件来源或目标会话需要使用新 ID。卸载时先移除该规则，再执行 `dsh plugin --profile desktop remove dsh-mcp-events`。SQLite 历史保留在指定目录。Node 24 下运行 `npm test` 可验证可靠性。[恢复机制](docs/ARCHITECTURE.md) · [本地 Demo](docs/DEMO.md)
+可信宿主代码可通过 `ctx.get('dshMcpEvents').status()` 查看队列，用 `cancel(id)` 暂停并保留待处理事件，或用 `resume(id)` 恢复。等排队和在途任务结束后暂停订阅，再编辑授权策略。切换事件来源或目标会话需要使用新 ID。卸载时暂停订阅并完成在途任务，再执行 `dsh plugin --profile desktop remove dsh-mcp-events`。SQLite 历史保留在指定目录。Node 24 下运行 `npm test` 可验证可靠性。[恢复机制](docs/ARCHITECTURE.md) · [本地 Demo](docs/DEMO.md)
 
 V0.4 引入 Schema 驱动的轮询订阅、字段映射、条件过滤和事件预览。[配置说明](docs/GENERIC.md) · [三个场景示例](demo/scenarios.json)
 
@@ -72,4 +72,4 @@ V0.4 引入 Schema 驱动的轮询订阅、字段映射、条件过滤和事件�
 .\scripts\install.ps1 -Action Uninstall
 ```
 
-卸载会核对包和 bundle 注册均已移除，并保留 profile 覆盖配置及私有回执。卸载后重启前，仅清理或停用该插件自己的覆盖配置。恢复旧数据库也会回退游标和去重记录。如果备份后有新投递，应保留最新队列，逐项核对上游记录再恢复订阅。回退到没有鉴权复核机制的旧版时，请保持相关订阅暂停。
+卸载会核对包和 bundle 注册均已移除，并保留 profile 覆盖配置及私有回执。使用示例中的按 ID 覆盖配置时，卸载后该配置留存，宿主不再加载插件；重新安装会再次应用它。如果自行添加过独立的插件加载条目，请同时停用那一条。恢复旧数据库也会回退游标和去重记录。如果备份后有新投递，应保留最新队列，逐项核对上游记录再恢复订阅。回退到没有鉴权复核机制的旧版时，请保持相关订阅暂停。
