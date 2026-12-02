@@ -2,7 +2,8 @@ param(
   [Parameter(Mandatory=$true)][string]$Root,
   [Parameter(Mandatory=$true)][string]$EverythingEntry,
   [string]$InstallDir,
-  [string]$Package
+  [string]$Package,
+  [ValidateSet('http','stdio')][string]$ConnectionType='http'
 )
 $ErrorActionPreference='Stop'
 if (-not $env:DEEPSEEK_API_KEY) {throw 'Provide DEEPSEEK_API_KEY in the test process environment'}
@@ -43,10 +44,13 @@ try {
   $env:SYSTEM_NODE=(Get-Command node.exe).Source
   $env:ELECTRON_RUN_AS_NODE='1'
   $entry=Join-Path $PSScriptRoot 'native-push.mjs'
-  $process=Start-Process -FilePath (Join-Path $desktop 'DeepSeek Harness.exe') -ArgumentList ('"'+$entry+'"') -WindowStyle Hidden -Wait -PassThru -RedirectStandardError (Join-Path $dest 'stderr.local') -RedirectStandardOutput (Join-Path $dest 'stdout.local')
+  $process=Start-Process -FilePath (Join-Path $desktop 'DeepSeek Harness.exe') -ArgumentList ('"'+$entry+'" '+$ConnectionType) -WindowStyle Hidden -Wait -PassThru -RedirectStandardError (Join-Path $dest 'stderr.local') -RedirectStandardOutput (Join-Path $dest 'stdout.local')
   if($process.ExitCode){throw "Native test failed with exit code $($process.ExitCode); inspect the isolated local logs"}
   $trace=Get-Content -LiteralPath (Join-Path $env:DSH_MCP_TEST_RUN 'trace.json') -Raw | ConvertFrom-Json
-  if($trace.receipt.verification -ne 'verified'){throw 'Missing verified DSH receipt'}
+  if($trace.transport -ne $ConnectionType -or $trace.receipt.verification -ne 'verified' -or
+     $trace.liveAfterDispose -ne 0 -or $trace.nativeEvents[-1].type -ne 'turn/end'){
+    throw 'Missing completed native turn, artifact verification or transport cleanup'
+  }
   [PSCustomObject]@{ PackageSHA256=(Get-FileHash -LiteralPath $pkg).Hash;Evidence=$env:DSH_MCP_TEST_RUN;Verification=$trace.receipt.verification }
 } finally {
   foreach($name in $names){[Environment]::SetEnvironmentVariable($name,$prior[$name],'Process')}
