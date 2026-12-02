@@ -66,9 +66,18 @@ function ReceiptLink({id,seq,api,t,navigate}) {
     catch(e){fail(e.message);}finally{setBusy(false);}
   }
   if(!target)return h('div',{className:'actions'},h('button',{disabled:busy,onClick:lookup},t(busy?'working':'locateTurn')),error?h('small',{role:'alert'},error):null);
+  async function copyId(){
+    try{await navigator.clipboard.writeText(target.messageId);fail('');}
+    catch{fail(t('copyReceiptManually'));}
+  }
+  const messageDate=target.messageTime==null?null:new Date(target.messageTime);
   return h('div',null,h('dl',null,h('dt',null,t('session')),h('dd',null,target.sessionId),
     target.turn!=null?h(React.Fragment,null,h('dt',null,t('turnNumber')),h('dd',null,target.turn)):null,
-    h('dt',null,t('receipt')),h('dd',null,target.messageId)),h('button',{onClick:()=>{try{if(!navigate(target.sessionId))fail(t('noNativeSession'));}catch(e){fail(e.message);}}},t('openSession')),
+    target.nativeSeq!=null?h(React.Fragment,null,h('dt',null,t('nativeSequence')),h('dd',null,target.nativeSeq)):null,
+    messageDate?h(React.Fragment,null,h('dt',null,t('nativeMessageTime')),h('dd',null,h('time',{dateTime:messageDate.toISOString(),title:messageDate.toISOString()},messageDate.toLocaleString()))):null,
+    h('dt',null,t('nativeMessageId')),h('dd',null,h('code',null,target.messageId))),
+    h('div',{className:'actions'},h('button',{type:'button',onClick:()=>{try{if(!navigate(target.sessionId))fail(t('noNativeSession'));}catch(e){fail(e.message);}}},t('openSession')),
+      h('button',{type:'button',onClick:copyId},t('copyReceiptId'))),
     error?h('small',{role:'alert'},error):null);
 }
 
