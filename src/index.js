@@ -146,26 +146,32 @@ export function start(ctx, config, options = {}) {
     } finally {timer.abort();}
   }
 
-  async function resolveSession(state, allowCreation) {
-    const {route}=state;
+  async function resolveSession(state, pendingKey) {
+    const {route,abort:{signal}}=state;
     if (ctx.get('workspaceRegistry')?.archivedSessionIds?.includes(route.sessionId)) return;
     const live = ctx.agents.get(route.sessionId);
     if (live) return live.session.header.origin==='subagent' ? undefined : live;
     const controller = ctx.get('sessionController');
     if (!controller) return;
     const found = await controller.resolveAgent(route.sessionId);
+    if (signal.aborted) return;
     if (!found.error) {state.activation='restored';note(state,'session-restored');return found.agent;}
     if (found.error.code !== 'session/not-found') throw found.error;
     if (ctx.get('workspaceRegistry')?.archivedSessionIds?.includes(route.sessionId)) return;
-    if (!allowCreation || !route.createSession || state.abort.signal.aborted || disposeTask || !store.subscription(route.id)?.enabled) return;
+    // A native lookup may finish after pause/resume, discard or expiry. Only
+    // the original worker and its still-eligible event can create a Session.
+    if (!pendingKey || !route.createSession || disposeTask || !store.subscription(route.id)?.enabled ||
+      store.next(route.id)?.key!==pendingKey) return;
     await controller.create({sessionId:route.sessionId,cwd:route.workspace});
+    if (signal.aborted) return;
     const restored = await controller.resolveAgent(route.sessionId);
+    if (signal.aborted) return;
     if (restored.error) throw restored.error;
     state.activation='created';note(state,'session-created');
     return restored.agent;
   }
 
-  async function target(state, allowCreation) {
+  async function target(state, pendingKey) {
     if (state.abort.signal.aborted) return;
     const {route} = state;
     if (ctx.get('workspaceRegistry')?.archivedSessionIds?.includes(route.sessionId)) return;
@@ -175,7 +181,7 @@ export function start(ctx, config, options = {}) {
     if (Date.now() < (state.nextActivation ?? 0)) return;
     state.nextActivation = Date.now() + 3000;
     if (!resolving.has(route.sessionId)) {
-      const promise = resolveSession(state,allowCreation).finally(() => resolving.delete(route.sessionId));
+      const promise = resolveSession(state,pendingKey).finally(() => resolving.delete(route.sessionId));
       resolving.set(route.sessionId,promise);
     }
     const pending = resolving.get(route.sessionId);
@@ -214,7 +220,7 @@ export function start(ctx, config, options = {}) {
     const signal = state.abort.signal;
     signal.throwIfAborted();
     if (!entry || !store.subscription(route.id).enabled) return;
-    const agent = await target(state,entry.state === 'pending');
+    const agent = await target(state,entry.state === 'pending' ? entry.key : undefined);
     signal.throwIfAborted();
     if (!agent || ctx.get('workspaceRegistry')?.archivedSessionIds?.includes(route.sessionId)) {state.waiting=state.activationFailures>=3?'activation-retry-limit':'session-unavailable';return;}
     if (agent.session.id !== route.sessionId) {state.waiting='policy-denied';return;}
