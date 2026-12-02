@@ -110,11 +110,12 @@ export function openStore(file, workspaces = []) {
     subscription(id) {return lookup.get(id);},
     setEnabled(id, enabled) {statement('UPDATE subscriptions SET enabled=? WHERE id=?').run(Number(enabled),id);},
     possibleGaps(id) {return statement('SELECT possible_gaps FROM transport_checkpoints WHERE subscription=?').get(id)?.possible_gaps ?? 0;},
-    accept(id, expectedCursor, nextCursor, batch, truncated = false, {deliveryIds=[],firstCheckpoint=false,controlOnly=false,terminate=false}={}) {
+    accept(id, expectedCursor, nextCursor, batch, truncated = false, {deliveryIds=[],firstCheckpoint=false,controlOnly=false,terminate=false,pendingChallenge=false}={}) {
       if (nextCursor !== null && typeof nextCursor !== 'string') throw new Error('INVALID_CURSOR');
       return transaction(() => {
         const route = lookup.get(id);
-        if (!route?.enabled || route.cursor !== expectedCursor) throw new Error('CURSOR_OR_AUTH_CHANGED');
+        const challenge=pendingChallenge && controlOnly && !terminate && batch.length===0 && nextCursor===expectedCursor;
+        if (!route || (!route.enabled && !challenge) || route.cursor !== expectedCursor) throw new Error('CURSOR_OR_AUTH_CHANGED');
         if (deliveryIds.length) {
           statement('DELETE FROM webhook_receipts WHERE expires<?').run(Date.now());
           const seen=statement('SELECT 1 FROM webhook_receipts WHERE subscription=? AND id=?');

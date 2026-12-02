@@ -165,7 +165,7 @@ export function start(ctx, config, options = {}) {
         if (deadline.aborted) stop();
       })]);
       state.activationFailures=0;
-      return agent;
+      return agent?.session.id===route.sessionId && agent.session.header.origin!=='subagent' ? agent : undefined;
     } catch (error) {
       if (!state.abort.signal.aborted) {
         state.activationFailures=(state.activationFailures??0)+1;
@@ -190,7 +190,7 @@ export function start(ctx, config, options = {}) {
     const {route} = state;
     const signal = state.abort.signal;
     signal.throwIfAborted();
-    if (!entry) return;
+    if (!entry || !store.subscription(route.id).enabled) return;
     const agent = await target(state,entry.state === 'pending');
     signal.throwIfAborted();
     if (!agent || ctx.get('workspaceRegistry')?.archivedSessionIds?.includes(route.sessionId)) {state.waiting=state.activationFailures>=3?'activation-retry-limit':'session-unavailable';return;}
@@ -381,7 +381,9 @@ export function start(ctx, config, options = {}) {
     state.abort?.abort();
     await state.task;
     if (disposeTask || state.status !== 'resuming') return false;
-    store.setEnabled(id,true);
+    // Keep the durable queue paused until the upstream accepts the exact route.
+    store.setEnabled(id,false);
+    state.reauthorizing=true;
     spawnWorker(state);
     return true;
   }

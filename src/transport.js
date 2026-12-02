@@ -41,8 +41,15 @@ export async function acquire(state,{client,secret,preference,store,note,errorCo
             const projected=selectedData(route,descriptor,event.data);
             return {key:createHash('sha256').update(event.eventId).digest('hex'),timestamp:event.timestamp,...projected,rejection:projected.rejection??(!route.wake?'observe-only':undefined)};
           });
+          // Separate upstream authorization from local capacity. Even if the new
+          // page fills the queue, existing work must be able to drain.
+          if(state.reauthorizing && !result.controlOnly){
+            store.setEnabled(route.id,true);
+            state.reauthorizing=false;
+          }
           const saved=store.accept(route.id,cursor(),checkpoint,batch,result.truncated,
-            {deliveryIds,firstCheckpoint,controlOnly:result.controlOnly,terminate:result.terminate});
+            {deliveryIds,firstCheckpoint,controlOnly:result.controlOnly,terminate:result.terminate,
+              pendingChallenge:state.reauthorizing && result.controlOnly && !result.terminate});
           if(!result.controlOnly)firstCheckpoint=false;
           if(batch.length||result.truncated)note(state,'ingress-committed',{...saved,gap:!!result.truncated});
           return saved;
@@ -67,7 +74,7 @@ export async function acquire(state,{client,secret,preference,store,note,errorCo
         if (signal.aborted) break;
         const code=errorCode(error);
         state.pollError=code;
-        if(code==='EVENT_TERMINATED')store.setEnabled(route.id,false);
+        if(['EVENT_TERMINATED','HTTP_401','HTTP_403','MISSING_OR_INVALID_BEARER',-32024].includes(code))store.setEnabled(route.id,false);
         note(state,'transport-error',{code});
         if (state.status==='blocked' || ['HTTP_401','HTTP_403',-32024,-32601,-32602,-32023,-32026,'EVENTS_NOT_ADVERTISED','EVENT_TERMINATED','WEBHOOK_AUTH_REQUIRED','INVALID_SIGNING_SECRET','TRANSPORT_UNAVAILABLE','INVALID_HEADER_ARGUMENT','MISSING_OR_INVALID_BEARER'].includes(code)) {
           state.status='blocked';
