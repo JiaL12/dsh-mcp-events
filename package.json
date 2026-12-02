@@ -1,6 +1,6 @@
 {
   "name": "dsh-mcp-events",
-  "version": "0.9.0-dev.1",
+  "version": "1.0.0-rc.1",
   "description": "Opt-in MCP Events delivery for DeepSeek Harness Sessions",
   "type": "module",
   "exports": {
@@ -48,7 +48,8 @@
   "scripts": {
     "pretest": "node scripts/build-client.mjs --check && node --check client/index.js",
     "test": "node --test test/*.test.js",
-    "build:client": "node scripts/build-client.mjs"
+    "build:client": "node scripts/build-client.mjs",
+    "test:upgrade": "node bench/package-cycle.mjs"
   },
   "repository": {
     "type": "git",

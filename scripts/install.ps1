@@ -44,7 +44,9 @@ if($Action -eq 'Install'){
     New-Item -ItemType Directory -Force -Path $dist | Out-Null
     Push-Location -LiteralPath $source
     try {
-      $packed=& npm.cmd pack --ignore-scripts --silent --pack-destination $dist
+      # npm pack writes to its cache even for a dependency-free, local archive.
+      $cache=if($env:npm_config_cache){$env:npm_config_cache}else{Join-Path $dist '.npm-cache'}
+      $packed=& npm.cmd pack --offline --ignore-scripts --silent --cache $cache --pack-destination $dist
       if($LASTEXITCODE){throw 'npm pack failed'}
       $Package=Join-Path $dist ($packed | Select-Object -Last 1)
     } finally {Pop-Location}

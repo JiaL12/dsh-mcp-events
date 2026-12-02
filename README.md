@@ -1,10 +1,12 @@
 # dsh-mcp-events
 
-V0.9 developer preview for Desktop 0.2.2-rc.5. Open Plugins → dsh-mcp-events → Included components → dsh-mcp-events. Save a connection and credential reference, discover events, then choose a Session, workspace and sandbox. Subscriptions start in observation mode unless you explicitly authorize a wake and its task. You can authorize creation of a missing Session. Pause preserves the cursor and queued work. History tracks delivery, the native turn outcome and an optional changed-file/required-text check separately.
+V1.0 release candidate for Desktop 0.2.2-rc.5. Open Plugins → dsh-mcp-events → Included components → dsh-mcp-events. Save a connection and credential reference, discover events, then choose a Session, workspace and sandbox. Subscriptions start in observation mode unless you explicitly authorize a wake and its task. You can authorize creation of a missing Session. Pause preserves the cursor and queued work. History tracks delivery, the native turn outcome and an optional changed-file/required-text check separately.
 
 V0.6 retains schema version 4 and updates query indexes. For rollback, stop the plugin and back up the database before upgrading. In-flight jobs retain the verification instructions originally sent to the host. A running Session keeps its slot after observation times out. Jobs sharing a verification file run sequentially.
 
 [Poll, Push and opt-in Webhook delivery](docs/TRANSPORTS.md)
+
+[Capability matrix](docs/RC-COMPATIBILITY.md) · [Draft host API RFC](docs/HOST-RFC.md)
 
 ## Try a subscription safely
 
@@ -29,14 +31,16 @@ From the source directory, run the following in PowerShell. The script builds a 
 ```powershell
 .\scripts\install.ps1
 # With a prebuilt archive (no npm pack step)
-.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.9.0-dev.1.tgz
+.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-1.0.0-rc.1.tgz
 ```
 
-Open Desktop once to initialize its profile. After its tasks finish, fully quit Desktop before installing. Installation defaults to the Desktop profile and enables zero subscriptions. To trial an isolated profile, open a fresh shell, set `DSH_HOME` to a new directory and add `-Profile sdk`. The SDK profile initializes automatically. A new Desktop home needs the Desktop initialization step.
+Open Desktop once to initialize its profile. In the welcome window you can open the API-key setup and choose to configure it later. Recording events and running a Dry Run work before a model is configured. After its tasks finish, fully quit Desktop before installing. Installation defaults to the Desktop profile and enables zero subscriptions. To trial an isolated profile, open a fresh shell, set `DSH_HOME` to a new directory and add `-Profile sdk`. The SDK profile initializes automatically. A new Desktop home needs the Desktop initialization step.
 
-## Configure and verify
+## Optional GitHub example using YAML
 
-1. Use the native settings page or configure YAML. Obtain its exact ID from the host's session details or its session-log header. Use a dedicated local workspace and its existing sandbox mode.
+Skip this example if you have already saved the subscription in the native settings. Configure each subscription ID once.
+
+1. Open a diagnostic Session. Obtain its exact ID from the host's session details or its session-log header. Use a dedicated local workspace and its existing sandbox mode.
 2. Append the rule from [example.patch.yml](docs/example.patch.yml) to the selected profile's `cordis.patch.yml` under `DSH_HOME/profiles/<profile>` (default home `~/.dsh`). An empty patch list `[]` can be replaced with the rule. Keep existing list entries. Fill the endpoint, repository in both locations, actual session ID, workspace and a private state file outside that workspace.
 3. Set `BRIDGE_MCP_SECRET` in DSH's credential store or the launching process environment. For a GitHub diagnostic, pre-authorize a read-only Issue tool and a report location. Review [security](SECURITY.md) and [GitHub acceptance](docs/LIVE.md).
 4. Run the bundled CLI with `plugin --profile desktop list dsh-mcp-events --depth 0` to verify the package. Reopen Desktop and check its plugin status. The SDK supports `--profile sdk --dump-config` for composition. Initialize polling before opening the test Issue. Verify the report, its Issue number and content. Hosted sources and authenticated polling need their own credentials.
@@ -54,10 +58,10 @@ V0.4 introduced schema-based Poll arguments, filtered field mapping and event pr
 Run the installer from a trusted checkout. Keep the previous tarball and its checksum. In Desktop, pause subscriptions and let in-flight tasks finish. Quit the host, save the profile's `cordis.patch.yml` and copy the private queue database and any SQLite sidecar files together before changing versions. Old routes load with their existing IDs, cursors and wake reservations. This preview uses queue schema 4.
 
 ```powershell
-.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.9.0-dev.1.tgz
+.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-1.0.0-rc.1.tgz
 .\scripts\install.ps1 -Action Verify
 # Select the previous trusted tarball to roll back the package
-.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.7.0-dev.1.tgz
+.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.9.0-dev.1.tgz
 .\scripts\install.ps1 -Action Uninstall
 ```
 

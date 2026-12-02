@@ -16,5 +16,11 @@ jobs:
         with:
           node-version: '24'
       - run: npm test
-      - run: npm pack --ignore-scripts --dry-run
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 01a3d9a162ade28af26d396d3ad115786f70f1da
+          path: .previous-release
+          persist-credentials: false
+      - name: Install, interrupt, upgrade and reinstall the packed plugin
+        run: npm run test:upgrade -- .previous-release
 
