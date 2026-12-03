@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {chatService,mountChatTools} from '../src/chat.js';
 import {simulateRoute} from '../src/debug.js';
+import {verificationRule} from '../src/tasks.js';
+import {schedulePolicy} from '../src/schedule.js';
 
 const object=properties=>({type:'object',properties,additionalProperties:false});
 const event={name:'job.completed',delivery:['poll'],inputSchema:{...object({project:{type:'string'},action:{type:'string',const:'completed'},password:{type:'string',writeOnly:true},bindings:{type:'array',items:{type:'string',writeOnly:true}}}),required:['project','action']},
@@ -94,6 +96,37 @@ test('task, target, filters and scheduling are reviewable without granting autho
   assert.equal(chat.list()[0].id,result.id);
   const ambiguous=fixture({targets:async()=>({sessions:[{id:'a',title:'Lab'},{id:'b',title:'Lab'}]})});
   await assert.rejects(ambiguous.chat.prepare(input,'one'),/EXACT_ID/);
+});
+
+test('chat-only tasks accept empty optional controls and report invalid partial settings',async()=>{
+  const {chat,tools}=fixture({
+    targets:async()=>({sessions:[{id:'one',workspace:'/work/lab',hostMode:'workspace-write'}]}),
+    validateRoute:route=>{
+      verificationRule(route.verify);
+      schedulePolicy(route.schedule,Object.keys(route.projection?.fields??{}));
+    },
+  });
+  const task={instruction:'Reply with the run.',sandboxMode:'read-only',verify:{file:'',contains:''}};
+  const schedule={by:'',merge:false,debounceMs:0,priority:0,expiresMs:0};
+  const propose=(t,s)=>tools.events_draft.execute({arguments_json:'{"project":"A"}',fields:['run'],task:t,
+    options:{transport:'poll',maxWakes:1,schedule:s}},context()).then(JSON.parse);
+  const draft=await propose(task,schedule);
+  assert.equal(draft.status,'draft_only');assert.equal(draft.targetSessionMode,'workspace-write');
+  const route=chat.read(draft.id);
+  assert.equal(route.sandboxMode,'read-only');assert.equal(route.maxWakes,1);
+  assert.equal(route.verify,undefined);assert.equal(route.schedule.by,undefined);
+  for(const verify of [{file:'',contains:'DONE'},{file:'report.txt',contains:''},{file:'../report.txt',contains:'DONE'}]){
+    const feedback=await propose({...task,verify},schedule);
+    assert.equal(feedback.field,'task.verify');assert.ok(feedback.correction);
+  }
+  for(const change of [{by:'unlisted'},{merge:true},{priority:10},{by:'run',merge:true,debounceMs:10,expiresMs:5}]){
+    const feedback=await propose(task,{...schedule,...change});
+    assert.equal(feedback.status,'invalid_draft');assert.ok(feedback.field.startsWith('options.schedule'));
+  }
+  assert.equal(chat.list()[0].id,draft.id);
+  const valid=await propose({...task,verify:{file:'report.txt',contains:'DONE'}},{...schedule,by:'run',merge:true,debounceMs:10});
+  assert.deepEqual(chat.read(valid.id).verify,{file:'report.txt',contains:'DONE'});
+  assert.equal(chat.read(valid.id).schedule.by,'run');
 });
 
 test('a turn that becomes mixed, ends or is replaced during discovery cannot stage a task',async()=>{

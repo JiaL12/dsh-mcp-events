@@ -1,6 +1,6 @@
 {
   "name": "dsh-mcp-events",
-  "version": "1.0.0-rc.7.2",
+  "version": "1.0.0-rc.7.3",
   "description": "订阅外部事件，在 DSH 中查看记录，或让 Agent 在指定会话中处理。",
   "type": "module",
   "exports": {

@@ -73,10 +73,17 @@ function guardManagement(ex,ctx){
 const string={type:'string'},integer={type:'integer'};
 const object=(properties,required=[])=>({type:'object',properties,required,additionalProperties:false});
 const taskSchema=object({instruction:string,session:{...string,description:'current, exact Session ID or exact title. Defaults to current.'},
-  sandboxMode:{type:'string',enum:['read-only','workspace-write']},
-  verify:object({file:string,contains:string},['file','contains'])},['instruction']);
+  sandboxMode:{type:'string',enum:['read-only','workspace-write'],description:'Use the permission the operator requested for this Session. Omit for a read-only suggestion.'},
+  verify:{...object({file:string,contains:string},['file','contains']),description:'Only include for a requested file check. A chat reply needs no verification file.'}},['instruction']);
 const optionsSchema=object({transport:{type:'string',enum:['auto','poll','push']},maxWakes:integer,maxAgeMs:integer,
-  schedule:object({by:{...string,description:'Projected alias; replace dots with underscores.'},merge:{type:'boolean'},debounceMs:integer,priority:integer,expiresMs:integer})});
+  schedule:{...object({by:{...string,description:'Projected alias; replace dots with underscores.'},merge:{type:'boolean'},debounceMs:integer,priority:integer,expiresMs:integer}),
+    description:'Omit for ordinary per-event delivery. Set by only when using a projected field for correlation.'}});
+const policyHints=new Map([
+  ['Verification requires a plain filename and a short required literal',['task.verify','Use a plain filename and a nonempty required literal for a file check. Omit verify for a chat reply.']],
+  ['Merging requires a projected correlation field and a debounce window',['options.schedule','Use a projected alias for by. Merging needs both an alias and a positive debounceMs. Omit schedule for ordinary per-event delivery.']],
+  ['Invalid scheduling interval or priority',['options.schedule','Use integer debounceMs from 0 to 3600000, priority from 0 to 9 and expiresMs from 0 to 86400000.']],
+  ['Expiry must exceed the debounce window',['options.schedule.expiresMs','Set a positive expiry above debounceMs, or use zero to disable expiry.']],
+]);
 const conditionSchema=object({path:string,op:{type:'string',enum:['eq','gte','lte']},value:{type:['string','number','boolean']}},['path','op','value']);
 async function proposedTask(task,owner,targets){
   if(!matchesSchema(taskSchema,task)||!task.instruction.trim()||task.instruction.length>2000)throw Error('INVALID_TASK_SUGGESTION');
@@ -86,9 +93,10 @@ async function proposedTask(task,owner,targets){
   const matched=exact?[exact]:name==='current'?[]:sessions.filter(s=>s.title===name);
   if(matched.length!==1)throw Error('SPECIFY_AN_EXISTING_SESSION_BY_EXACT_ID');
   const session=matched[0],sandboxMode=task.sandboxMode??'read-only';
+  const verify=task.verify?.file===''&&task.verify.contains===''?undefined:task.verify;
   return {fields:{wake:true,instruction:task.instruction,sessionId:session.id,workspace:session.workspace,
-    sandboxMode,...(task.verify?{verify:task.verify}:{})},
-    permissionMismatch:Boolean(session.hostMode&&session.hostMode!==sandboxMode)};
+    sandboxMode,...(verify?{verify}:{})},
+    permissionMismatch:Boolean(session.hostMode&&session.hostMode!==sandboxMode),hostMode:session.hostMode};
 }
 export function chatService({connections,overview,describe,dryRun,validateRoute,targets},now=Date.now){
   const drafts=new Map();
@@ -144,8 +152,9 @@ export function chatService({connections,overview,describe,dryRun,validateRoute,
       if(!Array.isArray(where)||where.length>12||where.some(c=>!c||typeof c.path!=='string'||
         Object.keys(c).some(k=>!Object.hasOwn(conditionSchema.properties,k))||!safePath(d.payloadSchema,c.path)))
         throw Error('INVALID_FILTER');
-      const options=input.options??{};
+      const options=structuredClone(input.options??{});
       if(!matchesSchema(optionsSchema,options))throw Error('INVALID_ADVANCED_OPTIONS');
+      if(options.schedule?.by===''&&!options.schedule.merge)delete options.schedule.by;
       const id='events-'+randomUUID();
       const route={id,connection,event:d.name,arguments:args,wake:false,transport:'auto',...options};
       if(fields.length||where.length)route.projection=projectionPolicy({fields:mapping,where});
@@ -153,7 +162,10 @@ export function chatService({connections,overview,describe,dryRun,validateRoute,
       if(task)Object.assign(route,task.fields);
       // Use the same policy check as the native editor, with a freshly discovered descriptor.
       if(d.name==='github.issues'&&args.actions?.length===1&&args.actions[0]==='opened'&&args.repository)route.issue={repository:args.repository};
-      try{dryRun({route,descriptor:d});validateRoute(route);}catch{throw Error('DRAFT_REJECTED_BY_SUBSCRIPTION_POLICY');}
+      try{dryRun({route,descriptor:d});validateRoute(route);}catch(error){
+        if(policyHints.has(error.message))throw error;
+        throw Error('DRAFT_REJECTED_BY_SUBSCRIPTION_POLICY');
+      }
       if(!stillInteractive())throw Error('INTERACTIVE_ROOT_CONVERSATION_REQUIRED');
       prune();
       const existing=[...drafts.values()].find(v=>v.owner===owner);
@@ -162,7 +174,7 @@ export function chatService({connections,overview,describe,dryRun,validateRoute,
       drafts.set(id,{owner,route,expires:now()+lifetime});
       return {status:'draft_only',id,connection,event:d.name,arguments:args,fields,filters:where,options,
         suggestedSession:route.sessionId,suggestedMode:route.wake?'wake-after-approval':'record-only',wake:false,
-        ...(task?.permissionMismatch?{reviewWarning:'Session permissions differ from the suggestion. Ask the user to choose a matching Session in Desktop.'}:{}),
+        ...(task?.permissionMismatch?{targetSessionMode:task.hostMode,reviewWarning:'The proposed sandbox differs from the target Session. If the user explicitly requested this Session permission, correct the draft to match; otherwise ask the user to review the permission in Desktop.'}:{}),
         next:'Open Event subscriptions in Desktop, review this conversation draft, then save it yourself. Nothing is subscribed yet.'};
     },
     list(){prune();return [...drafts.values()].map(({route})=>({id:route.id,connection:route.connection,event:route.event}));},
@@ -187,7 +199,11 @@ export function mountChatTools(root,chat){
             const result=await call(input,ex.agent.session.id,stillInteractive);
             return stillInteractive()?JSON.stringify(result):'INTERACTIVE_ROOT_CONVERSATION_REQUIRED';
           }
-          catch(error){return /^[A-Z_]{3,64}$/.test(error.message)?error.message:'EVENTS_REQUEST_FAILED';}
+          catch(error){
+            const hint=policyHints.get(error.message);
+            if(hint)return JSON.stringify({status:'invalid_draft',field:hint[0],correction:hint[1]});
+            return /^[A-Z_]{3,64}$/.test(error.message)?error.message:'EVENTS_REQUEST_FAILED';
+          }
         }});
     }
     tool('events_overview','List configured MCP Events connections and subscription states. Read only.',{},()=>chat.overview());
