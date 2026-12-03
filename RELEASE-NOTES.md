@@ -1,32 +1,29 @@
-# DSH 事件订阅 1.0.0-rc.7.3
+# DSH 事件订阅 1.0.0
 
-本版冻结 RC7 的订阅、投递和对话草案功能，兼容 DeepSeek Harness Desktop 0.2.2-rc.5。此次修复解决插件对其他自动化任务的误拦。安装包采用独立版本号，方便与已推送的 RC7 区分。
+在 DeepSeek Harness 中接收外部事件。你可以先记录事件，或明确授权某条订阅，让符合条件的事件唤醒指定会话。
 
-## 工具调用的作用范围
+## 本版包含
 
-日常 Desktop 在普通聊天回合会注入技能目录。此前手动发起的聊天也可能收到 `INTERACTIVE_ROOT_CONVERSATION_REQUIRED`。修复后，插件识别宿主附加的目录及目录更新，并继续要求回合内具有真实的用户输入。只收到目录、存在外部事件或子 Agent 发起的调用不能创建草案。
+- 从 MCP Events 服务发现事件和参数，配置字段筛选、过滤条件和任务。支持 HTTP Poll、Push 和显式配置的 Webhook，stdio 支持 Poll 和 Push。
+- 在普通聊天中查连接、查事件、查看订阅和准备草案。草案在原生插件页确认；只有用户授权后才会自动唤醒 Agent。
+- 在订阅历史中分别查看送达、任务执行和可选文件验证。订阅、游标和去重状态可在重启后恢复。
+- 修复日常 Desktop 自动插入技能目录导致正常聊天被拒的问题。只在聊天里回复的任务可以留空文件检查；无效的部分设置会指出具体字段。原生只读管理查询和无关自动化仍由宿主检查权限。
 
-DSH 会在工具分发前运行已注册的 guard。RC7 原先要求管理工具调用来自用户直接发起的主会话，这会拦截其他插件的单一来源自动化，也会拦截原生插件管理器的列表查询。
+## 安装与已知限制
 
-| 调用 | 修复后的行为 |
-| --- | --- |
-| 本插件的三项对话工具 | 仍要求主会话中的直接用户回合。外部事件、子 Agent 和混合来源不能创建草案。保存及授权仍需通过原生编辑器。 |
-| `plugin_manager` 的 `list_plugins`、`list_bundles`、`list_version_exemptions` | 交由 DSH 自己检查权限。 |
-| `plugin_manager` 的其他操作、`schedule_create`、`schedule_edit` | 用户主会话和无关插件的单一来源主回合沿用宿主策略。Events 回合、混合来源或无法归属的 Agent 回合仍受限制。 |
-| 上述管理写操作来自子 Agent | 检查已加载的祖先会话。已发现 Events 投递、缺少祖先、归属链异常或缺少可用输入记录时拒绝。 |
-| 其他工具名称、没有 Agent 的宿主调用 | 此 guard 不干预。 |
+兼容 **DeepSeek Harness Desktop 0.2.2-rc.5**。从 [GitHub Release](https://github.com/JiaL12/dsh-mcp-events/releases/tag/v1.0.0) 下载 `dsh-mcp-events-1.0.0.tgz`，用同页的 `SHA256SUMS` 核对，再按[安装说明](docs/INSTALL.zh-CN.md)操作。升级前结束在途任务并退出 Desktop，保留配置和 SQLite 的配套备份。
 
-判断依据是宿主传入的工具名和回合记录。另一个插件若复用这三个管理工具名，也会经过同一检查。允许请求继续后，宿主的审批、沙盒及其他插件的 guard 仍然有效。卸载本插件会移除自己的工具和 guard。
+- MCP Events 扩展仍使用 Beta 协议。上游不支持回放时，断线期间未送到本机的事件可能无法恢复。已交接但结果不明的任务留待人工核对。
+- 对话草案仅在当前插件实例保留 15 分钟；插件重载会清除草案。宿主使用自己的 MCP 连接和 OAuth；本插件目前使用独立连接和指定凭证引用。
+- Webhook 需要用户明确配置可达回调和验签凭证。跳转到原生会话后，可按消息 ID、时间和回执定位回合。
+- 宿主给部分子 Agent 的输入标记为普通用户消息。父会话曾有本插件投递，或无法验证委派链时，敏感管理写操作会受限。工作区与工具权限由宿主继续检查。
 
-## 从聊天创建草案
+[中文使用指南](docs/GUIDE.zh-CN.md) · [安全说明](SECURITY.md)
 
-只要求在聊天中报告结果时，草案允许模型把文件验收两栏都留空。逐事件投递也允许留空关联字段。只填写一半的文件规则、无效的关联字段或时间窗口会返回具体字段和修正说明。草案保留建议的沙盒权限，目标会话的权限若不同，会随草案一起提示。最终授权仍由用户确认。
+## English
 
-## 升级与已知限制
+Event subscriptions for DeepSeek Harness 1.0.0 supports catalog discovery, payload filters and field projection, durable delivery, and task history. Transport support covers HTTP Poll, Push and opt-in Webhook, plus stdio Poll and Push. In chat, ask the Agent to inspect connections or prepare a draft, then review and authorize it in Desktop.
 
-沿用现有订阅配置和 SQLite 文件。升级前退出 Desktop，备份配置与数据库，再使用本版安装包。安装方式见[中文安装说明](docs/INSTALL.zh-CN.md)。
+The release includes fixes for regular Desktop chat turns with a host-injected skill catalog, sensible handling of empty optional draft settings, and narrower tool guards so unrelated automation can follow host policy.
 
-- 对话草案是临时建议，插件重载后需重新准备。已经保存的订阅使用持久化配置。
-- 宿主给某些子 Agent 的委派输入标记为普通用户消息。若父会话过去收到过 Events 投递，当前子任务的敏感管理写操作仍可能受限，即使用户后来在该父会话中启动了其他工作。
-- 已交接而缺少可靠完成证据的任务保留待核对状态，避免自动重试外部副作用。上游不支持回放时，断线期间未送达的事件可能无法恢复。
-- 文件系统、Shell 和独立第三方工具继续受 DSH 与操作系统的权限约束。插件的工具 guard 只覆盖上表中的调用。
+The supported host is **DeepSeek Harness Desktop 0.2.2-rc.5**. Download the archive and `SHA256SUMS` from the [release page](https://github.com/JiaL12/dsh-mcp-events/releases/tag/v1.0.0), then follow the [installation guide](docs/INSTALL.md). The MCP Events extension uses a beta protocol. Replay depends on the upstream service; tasks with uncertain outcomes are left for operator review. Drafts last 15 minutes and are cleared by a plugin reload. The plugin manages independent MCP connections and does not reuse host OAuth sessions. Webhook requires an explicitly configured endpoint and signing credential. Session navigation opens the native Session, with the message ID, time and receipt available for locating the turn.

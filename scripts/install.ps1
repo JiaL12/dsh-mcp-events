@@ -10,7 +10,7 @@ if($Package -and $Action -ne 'Install'){throw '-Package is only used with Instal
 $dir=& (Join-Path $PSScriptRoot 'desktop-dir.ps1') -InstallDir $InstallDir
 $cli=Join-Path $dir 'resources/runtime/cli/bin/dsh.cmd'
 $version=& $cli --version
-if($LASTEXITCODE -or ($version -join '').Trim() -ne '0.2.2-rc.5'){throw 'This preview requires DSH 0.2.2-rc.5'}
+if($LASTEXITCODE -or ($version -join '').Trim() -ne '0.2.2-rc.5'){throw 'This version requires DSH 0.2.2-rc.5'}
 $extra=@()
 if($StoreDir){$extra+=@('--store-dir',$StoreDir)}
 
