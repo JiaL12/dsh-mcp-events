@@ -1,7 +1,7 @@
 {
   "name": "dsh-mcp-events",
   "version": "1.0.0-rc.5",
-  "description": "Opt-in MCP Events delivery for DeepSeek Harness Sessions",
+  "description": "订阅外部事件，在 DSH 中查看记录，或让 Agent 在指定会话中处理。",
   "type": "module",
   "exports": {
     ".": "./src/index.js",
@@ -16,6 +16,7 @@
     "cordis.patch.yml",
     "README.md",
     "README.zh-CN.md",
+    "README.en.md",
     "docs",
     "scripts",
     "demo",
