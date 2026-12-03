@@ -114,6 +114,9 @@ Object.assign(words,{
 });
 Object.assign(words,{
   eventSubscriptions:['Event subscriptions','事件订阅'],
+  chatDraft:['Conversation draft','对话草案'],reviewDraft:['Review draft','查看草案'],
+  reviewChatHint:['Review the source, parameters and retained fields. Saving starts this subscription.','核对来源、接收参数和保留字段，点击「保存订阅」后才开始接收。'],
+  chatDraftExpired:['Draft expired. Prepare a new one in chat.','草案已失效，请在对话中重新准备。'],
   historyAction:['History','历史'],allowWrite:['Allow workspace writes','允许写入工作区'],
   'targetShort-existing':['Existing','已有会话'],'targetShort-dedicated':['Dedicated','新建专用'],'targetShort-manual':['Manual ID','手动 ID'],
   noExistingSessions:['No active Sessions listed. Choose Dedicated to create one on first delivery, or enter a Session ID manually.','当前没有可选的活跃会话。可选择「新建专用」在首次投递时创建，或手动填写会话 ID。'],

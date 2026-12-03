@@ -7,6 +7,8 @@ class Controls {
     return this.service.status().subscriptions.map(({cursor,...row}) => ({...row,checkpoint:Boolean(cursor)}));
   }
   overview() {return this.service.overview();}
+  chatDrafts() {return this.service.chat.list();}
+  readChatDraft(id) {return this.service.chat.read(id);}
   history(query) {return this.service.history(query);}
   testConnection(id) {return this.service.testConnection(id);}
   hostConnections() {return this.service.hostConnections();}

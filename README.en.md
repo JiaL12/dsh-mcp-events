@@ -10,6 +10,12 @@ Start by recording events. Once you see which ones need attention, give the subs
 - **Incoming mail.** Receive Resend events through Hookdeck, filter by recipient, and record the message ID and sender.
 - **Monitoring and experiments.** Have your monitoring service or experiment runner publish alerts or completion events through an MCP Events server. See which machine raised an alert or which run finished.
 
+## Configure a subscription in chat
+
+Connect your event service in the plugin first. Then ask DSH to list your connections and active subscriptions, discover the events on a service, or prepare a draft. For example, ask it to record completions for project linear-fit and keep the run and metrics.samples fields.
+
+Open **Event subscriptions → Conversation draft → Review draft**. Review the prefilled source, event, parameters and fields. **Save subscription** starts delivery. Each conversation keeps its latest unsaved proposal for 15 minutes or until the plugin reloads. Enable Agent wakes, edit existing subscriptions and resume them in settings.
+
 ## Receive your first event
 
 You need a service that supports **MCP Events**. It supplies the catalog of available events. For GitHub, connect your repository to Hookdeck Bridge and use the Bridge’s MCP endpoint. Keep DSH running to receive events.

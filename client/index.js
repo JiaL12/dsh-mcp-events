@@ -5,7 +5,7 @@ const identifier = codec('Identifier',value=>{
   if (typeof value !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(value)) throw Error('Invalid identifier');
   return value;
 });
-const noArgument = ['snapshot','overview','targets','hostConnections','diagnostics'];
+const noArgument = ['snapshot','overview','targets','hostConnections','diagnostics','chatDrafts'];
 function boundedObject(name,limit) {
   return codec(name,value=>{
     if (!value || typeof value!=='object' || Array.isArray(value) || JSON.stringify(value).length>limit)
@@ -17,7 +17,7 @@ const draft = boundedObject('Draft',16000);
 const simulation = boundedObject('Simulation',256*1024);
 const inputs = {validateRoute:draft,validateConnection:draft,history:draft,discardPending:draft,confirmRemoval:draft,receiptTarget:draft,dryRun:simulation};
 const descriptors = [...noArgument,...Object.keys(inputs),'pause','resume','discover','describe','describeRoute',
-  'prepareRemoval','reviewRemoval','testConnection','pendingDisposition','watchCatalog'].map(method=>({
+  'prepareRemoval','reviewRemoval','testConnection','pendingDisposition','watchCatalog','readChatDraft'].map(method=>({
   id:'dsh-mcp-events#mcpEventsControl/'+method, service:'mcpEventsControl',namespace:'mcpEventsControl',method,
   ...(method==='watchCatalog'?{mode:'stream',cancellation:{parameter:'signal'}}:{}),
   invocation:{kind:'direct'},result:codec('Result',value=>value),
@@ -339,9 +339,9 @@ function ProjectionEditor({projection,schema,update,t}) {
     }},t('addCondition')));
 }
 
-function RouteEditor({source,copy,connections,initialConnection,api,t,commit,close,busy,row,pause,showConnection}) {
+function RouteEditor({source,copy,proposal,connections,initialConnection,api,t,commit,close,busy,row,pause,showConnection}) {
   const fixed=Boolean(source&&!copy);
-  const [draft,setDraft]=useState(()=>routeDraft(source,initialConnection??(connections.length===1?connections[0].id:''),copy));
+  const [draft,setDraft]=useState(()=>({...routeDraft(source,initialConnection??(connections.length===1?connections[0].id:''),copy),...proposal}));
   const [targetKind,setTargetKind]=useState(draft.createSession?'dedicated':'existing');
   const [catalog,setCatalog]=useState(null),[catalogError,showCatalogError]=useState(''),[epoch,reload]=useState(0);
   const [targets,setTargets]=useState(null),[targetError,showTargetError]=useState('');
@@ -463,6 +463,7 @@ function RouteEditor({source,copy,connections,initialConnection,api,t,commit,clo
   const missing=(draft.wake?[['sessionId','session'],['workspace','workspace'],['instruction','template']]:[]).filter(([k])=>!draft[k]?.trim());
   return h('fieldset',{className:'formBody ruleEditor',disabled:busy},
     h('div',{className:'heading'},h('h4',null,t(fixed?'edit':copy?'duplicate':'add')),action('cancel',close)),
+    proposal?h('p',{className:'muted'},t('reviewChatHint')):null,
     fixed?h('p',{className:'muted'},t('editHint')):null,
     copy&&!draft.wake?h('p',{className:'muted'},t('copyWakeHint')):null,
     h('div',{className:'editorColumns'},h('div',{className:'sourceFields'},
@@ -729,6 +730,7 @@ function Page({form,t,api,navigate}) {
   const [rows,setRows]=useState(null),[picked,pick]=useState(''),[busy,setBusy]=useState(false);
   const [error,fail]=useState(''),[notice,tell]=useState(''),[epoch,refresh]=useState(0);
   const [editors,setEditors]=useState({}),[remove,setRemove]=useState(null);
+  const [chatDrafts,setChatDrafts]=useState([]);
   const historyRef=React.useRef(null);
   const routeRefs=React.useRef(new Map());
   const [preferredConnection,setPreferredConnection]=useState('');
@@ -741,17 +743,17 @@ function Page({form,t,api,navigate}) {
   const state=form?.state,value=state?.value??{},connections=value.connections??[],routes=value.subscriptions??[];
   const ready=state?.status==='ready'&&state.writable!==false;
   const draftKey=source=>source?'row:'+source.id:'new';
-  function openEditor(source,copy=false,preferred){
+  function openEditor(source,copy=false,preferred,proposal){
     // First-connection save may finish before the host publishes the new form value.
     const available=preferred&&!connections.some(c=>c.id===preferred.id)?[...connections,preferred]:connections;
     const initialConnection=source?undefined:preferred?.id??connections.find(c=>c.id===preferredConnection)?.id;
-    setEditors(old=>({...old,[draftKey(source)]:{source,copy,connections:available,initialConnection}}));
+    setEditors(old=>({...old,[draftKey(source)]:{source,copy,connections:available,initialConnection,proposal}}));
     tell('');setRemove(null);
   }
   function closeEditor(key){setEditors(old=>{const next={...old};delete next[key];return next;});}
   useEffect(()=>{
     let active=true,timer;
-    async function read(){try{if(!api)throw Error(t('offline'));const list=await api.overview();if(active){setRows(list);fail('');}}
+    async function read(){try{if(!api)throw Error(t('offline'));const [list,drafts]=await Promise.all([api.overview(),api.chatDrafts()]);if(active){setRows(list);setChatDrafts(drafts);fail('');}}
       catch(e){if(active)fail(String(e.message??e));}finally{if(active)timer=setTimeout(read,3500);}}
     read();return()=>{active=false;clearTimeout(timer);};
   },[api,epoch]);
@@ -780,7 +782,7 @@ function Page({form,t,api,navigate}) {
   }
   function renderEditor(key,row){
     const editor=editors[key];
-    return editor?h(RouteEditor,{source:editor.source,copy:editor.copy,connections:editor.connections,initialConnection:editor.initialConnection,api,t,row,showConnection:id=>setLocate({id}),
+    return editor?h(RouteEditor,{source:editor.source,copy:editor.copy,proposal:editor.proposal,connections:editor.connections,initialConnection:editor.initialConnection,api,t,row,showConnection:id=>setLocate({id}),
       pause:()=>act(async()=>{if(!await api.pause(row.id))throw Error(t('stale'));}),
       commit:draft=>commit(editor,draft),close:()=>closeEditor(key),busy:busy||!ready}):null;
   }
@@ -839,6 +841,15 @@ function Page({form,t,api,navigate}) {
     !connections.length?connectionPanel:null,
     h('div',{className:'ruleDesk'+(selected&&api&&!Object.keys(editors).length?' split':'')},
     h('section',{className:'ruleList','aria-label':t('subscriptions')},
+      ...chatDrafts.filter(d=>!routes.some(r=>r.id===d.id)).map(d=>h('div',{key:d.id,className:'route'},
+        h('div',null,h('strong',null,t('chatDraft')),h('div',{className:'routeMeta'},d.connection+' · '+d.event)),
+        button('reviewDraft',()=>act(async()=>{
+          let route;
+          try{route=await api.readChatDraft(d.id);}catch(error){if(error.message==='chatDraftExpired')throw Error(t('chatDraftExpired'));throw error;}
+          const connection=connections.find(c=>c.id===route.connection);
+          if(!connection)throw Error(t('staleDraft'));
+          openEditor(null,false,connection,route);
+        }),!ready||!!editors.new))),
       error?h('p',{role:'alert'},error):null,
       !rows&&!error?h('p',{role:'status'},t('working')):rows?.length===0?h('p',{className:'muted'},t(connections.length?'noRoutes':'noSource')):null,
       editors.new?h('div',{ref:newEditorRef},renderEditor('new')):null,
@@ -965,6 +976,9 @@ Object.assign(words,{
 });
 Object.assign(words,{
   eventSubscriptions:['Event subscriptions','事件订阅'],
+  chatDraft:['Conversation draft','对话草案'],reviewDraft:['Review draft','查看草案'],
+  reviewChatHint:['Review the source, parameters and retained fields. Saving starts this subscription.','核对来源、接收参数和保留字段，点击「保存订阅」后才开始接收。'],
+  chatDraftExpired:['Draft expired. Prepare a new one in chat.','草案已失效，请在对话中重新准备。'],
   historyAction:['History','历史'],allowWrite:['Allow workspace writes','允许写入工作区'],
   'targetShort-existing':['Existing','已有会话'],'targetShort-dedicated':['Dedicated','新建专用'],'targetShort-manual':['Manual ID','手动 ID'],
   noExistingSessions:['No active Sessions listed. Choose Dedicated to create one on first delivery, or enter a Session ID manually.','当前没有可选的活跃会话。可选择「新建专用」在首次投递时创建，或手动填写会话 ID。'],

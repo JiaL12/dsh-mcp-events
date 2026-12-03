@@ -102,6 +102,7 @@ function Page({form,t,api,navigate}) {
   const [rows,setRows]=useState(null),[picked,pick]=useState(''),[busy,setBusy]=useState(false);
   const [error,fail]=useState(''),[notice,tell]=useState(''),[epoch,refresh]=useState(0);
   const [editors,setEditors]=useState({}),[remove,setRemove]=useState(null);
+  const [chatDrafts,setChatDrafts]=useState([]);
   const historyRef=React.useRef(null);
   const routeRefs=React.useRef(new Map());
   const [preferredConnection,setPreferredConnection]=useState('');
@@ -114,17 +115,17 @@ function Page({form,t,api,navigate}) {
   const state=form?.state,value=state?.value??{},connections=value.connections??[],routes=value.subscriptions??[];
   const ready=state?.status==='ready'&&state.writable!==false;
   const draftKey=source=>source?'row:'+source.id:'new';
-  function openEditor(source,copy=false,preferred){
+  function openEditor(source,copy=false,preferred,proposal){
     // First-connection save may finish before the host publishes the new form value.
     const available=preferred&&!connections.some(c=>c.id===preferred.id)?[...connections,preferred]:connections;
     const initialConnection=source?undefined:preferred?.id??connections.find(c=>c.id===preferredConnection)?.id;
-    setEditors(old=>({...old,[draftKey(source)]:{source,copy,connections:available,initialConnection}}));
+    setEditors(old=>({...old,[draftKey(source)]:{source,copy,connections:available,initialConnection,proposal}}));
     tell('');setRemove(null);
   }
   function closeEditor(key){setEditors(old=>{const next={...old};delete next[key];return next;});}
   useEffect(()=>{
     let active=true,timer;
-    async function read(){try{if(!api)throw Error(t('offline'));const list=await api.overview();if(active){setRows(list);fail('');}}
+    async function read(){try{if(!api)throw Error(t('offline'));const [list,drafts]=await Promise.all([api.overview(),api.chatDrafts()]);if(active){setRows(list);setChatDrafts(drafts);fail('');}}
       catch(e){if(active)fail(String(e.message??e));}finally{if(active)timer=setTimeout(read,3500);}}
     read();return()=>{active=false;clearTimeout(timer);};
   },[api,epoch]);
@@ -153,7 +154,7 @@ function Page({form,t,api,navigate}) {
   }
   function renderEditor(key,row){
     const editor=editors[key];
-    return editor?h(RouteEditor,{source:editor.source,copy:editor.copy,connections:editor.connections,initialConnection:editor.initialConnection,api,t,row,showConnection:id=>setLocate({id}),
+    return editor?h(RouteEditor,{source:editor.source,copy:editor.copy,proposal:editor.proposal,connections:editor.connections,initialConnection:editor.initialConnection,api,t,row,showConnection:id=>setLocate({id}),
       pause:()=>act(async()=>{if(!await api.pause(row.id))throw Error(t('stale'));}),
       commit:draft=>commit(editor,draft),close:()=>closeEditor(key),busy:busy||!ready}):null;
   }
@@ -212,6 +213,15 @@ function Page({form,t,api,navigate}) {
     !connections.length?connectionPanel:null,
     h('div',{className:'ruleDesk'+(selected&&api&&!Object.keys(editors).length?' split':'')},
     h('section',{className:'ruleList','aria-label':t('subscriptions')},
+      ...chatDrafts.filter(d=>!routes.some(r=>r.id===d.id)).map(d=>h('div',{key:d.id,className:'route'},
+        h('div',null,h('strong',null,t('chatDraft')),h('div',{className:'routeMeta'},d.connection+' · '+d.event)),
+        button('reviewDraft',()=>act(async()=>{
+          let route;
+          try{route=await api.readChatDraft(d.id);}catch(error){if(error.message==='chatDraftExpired')throw Error(t('chatDraftExpired'));throw error;}
+          const connection=connections.find(c=>c.id===route.connection);
+          if(!connection)throw Error(t('staleDraft'));
+          openEditor(null,false,connection,route);
+        }),!ready||!!editors.new))),
       error?h('p',{role:'alert'},error):null,
       !rows&&!error?h('p',{role:'status'},t('working')):rows?.length===0?h('p',{className:'muted'},t(connections.length?'noRoutes':'noSource')):null,
       editors.new?h('div',{ref:newEditorRef},renderEditor('new')):null,

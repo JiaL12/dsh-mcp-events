@@ -86,9 +86,9 @@ function ProjectionEditor({projection,schema,update,t}) {
     }},t('addCondition')));
 }
 
-function RouteEditor({source,copy,connections,initialConnection,api,t,commit,close,busy,row,pause,showConnection}) {
+function RouteEditor({source,copy,proposal,connections,initialConnection,api,t,commit,close,busy,row,pause,showConnection}) {
   const fixed=Boolean(source&&!copy);
-  const [draft,setDraft]=useState(()=>routeDraft(source,initialConnection??(connections.length===1?connections[0].id:''),copy));
+  const [draft,setDraft]=useState(()=>({...routeDraft(source,initialConnection??(connections.length===1?connections[0].id:''),copy),...proposal}));
   const [targetKind,setTargetKind]=useState(draft.createSession?'dedicated':'existing');
   const [catalog,setCatalog]=useState(null),[catalogError,showCatalogError]=useState(''),[epoch,reload]=useState(0);
   const [targets,setTargets]=useState(null),[targetError,showTargetError]=useState('');
@@ -210,6 +210,7 @@ function RouteEditor({source,copy,connections,initialConnection,api,t,commit,clo
   const missing=(draft.wake?[['sessionId','session'],['workspace','workspace'],['instruction','template']]:[]).filter(([k])=>!draft[k]?.trim());
   return h('fieldset',{className:'formBody ruleEditor',disabled:busy},
     h('div',{className:'heading'},h('h4',null,t(fixed?'edit':copy?'duplicate':'add')),action('cancel',close)),
+    proposal?h('p',{className:'muted'},t('reviewChatHint')):null,
     fixed?h('p',{className:'muted'},t('editHint')):null,
     copy&&!draft.wake?h('p',{className:'muted'},t('copyWakeHint')):null,
     h('div',{className:'editorColumns'},h('div',{className:'sourceFields'},

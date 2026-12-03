@@ -8,6 +8,7 @@ import {existsSync, realpathSync, statSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {verificationRule,artifact} from './tasks.js';
 import {mountControls} from './controls.js';
+import {chatService,mountChatTools} from './chat.js';
 import {nativeTargets} from './targets.js';
 import {isAbsolute,join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -535,7 +536,8 @@ export function start(ctx, config, options = {}) {
     try {candidate.check(last); } finally {if(!store)candidate.close();}
     return true;
   }
-  return Object.freeze({status,cancel,resume,discover,describe,validateRoute,validateConnection,
+  const chat=chatService({connections,overview,describe,dryRun,validateRoute});
+  return Object.freeze({chat,status,cancel,resume,discover,describe,validateRoute,validateConnection,
     testConnection,watchCatalog,describeRoute,prepareRemoval,reviewRemoval,confirmRemoval,history,overview,dryRun,receiptTarget,
     diagnostics:()=>supportReport(overview(),[...connections.keys()].map(id=>probes.get(id))),hostConnections:()=>nativeConnections(ctx),
     pendingDisposition:id=>pausedStore(id).pendingDisposition(id),
@@ -560,5 +562,6 @@ export function apply(ctx, config) {
   ctx.effect(() => () => controller.dispose(),'dsh-mcp-events.workers');
   ctx.provide(serviceName,controller);
   mountControls(ctx,controller);
+  mountChatTools(ctx,controller.chat);
 }
 export {Config} from './config.js';
