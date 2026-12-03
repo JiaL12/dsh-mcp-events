@@ -18,6 +18,23 @@ function fixture(overrides={},agents){
 }
 const context=(kind='user',header={})=>({agent:{session:{id:'one',header,snapshotEvents:()=>[{type:'turn/start'},
   ...[kind,'time-context','runtime-context'].map(origin=>({type:'user/message',data:{source:{kind:origin}}}))]}}});
+test('Desktop skill inventories accompany a user turn without granting one',async()=>{
+  const {tools,chat,guard}=fixture();
+  const user={kind:'user'},catalog={kind:'skill-catalog',form:'catalog',entries:[]};
+  const turn=(...sources)=>({agent:{session:{id:'one',header:{},snapshotEvents:()=>[{type:'turn/start'},
+    ...sources.map(source=>({type:'user/message',data:{source}}))]}}});
+  const ex=turn(user,{kind:'runtime-context'},catalog,{kind:'time-context'},{...catalog,update:true});
+  assert.equal(JSON.parse(await tools.events_catalog.execute({connection:'lab'},ex)).events[0].name,event.name);
+  assert.equal(JSON.parse(await tools.events_draft.execute({connection:'lab',arguments_json:'{"project":"A"}'},ex)).status,'draft_only');
+  assert.equal(guard({...ex,name:'schedule_create'}),undefined);
+  for(const origins of [[catalog],[catalog,{kind:'dsh-mcp-events'}],[user,catalog,{kind:'dsh-mcp-events'}],
+    [user,{kind:'skill-catalog'}],[user,{...catalog,entries:null}]]){
+    const rejected=turn(...origins);
+    assert.equal(await tools.events_draft.execute({},rejected),'INTERACTIVE_ROOT_CONVERSATION_REQUIRED');
+    assert.ok(guard({...rejected,name:'schedule_create'}));
+  }
+  assert.equal(chat.list().length,1);
+});
 test('event turns cannot call native plugin or schedule management; mixed turns cannot prepare proposals',async()=>{
   const {guard,tools}=fixture(),ex=context('dsh-mcp-events');
   const history=ex.agent.session.snapshotEvents();

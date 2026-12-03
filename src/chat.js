@@ -38,8 +38,10 @@ function turnInput(session){
   if(!session?.header)return null;
   const events=session.snapshotEvents(),start=events.findLastIndex(e=>e.type==='turn/start'||e.type==='turn/end');
   if(events[start]?.type!=='turn/start')return null;
-  const kinds=events.slice(start+1).filter(e=>e.type==='user/message').map(e=>e.data?.source?.kind)
-    .filter(kind=>kind!=='runtime-context'&&kind!=='time-context');
+  const kinds=events.slice(start+1).filter(e=>e.type==='user/message').map(e=>e.data?.source)
+    .filter(source=>source?.kind!=='runtime-context'&&source?.kind!=='time-context'&&
+      !(source?.kind==='skill-catalog'&&source.form==='catalog'&&Array.isArray(source.entries)))
+    .map(source=>source?.kind);
   return {id:events[start].seq??start,kinds};
 }
 function interactiveTurn(ex){
