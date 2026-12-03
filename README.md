@@ -4,6 +4,16 @@
 
 你可以先只记录事件，看看哪些消息值得处理。想让 Agent 接手时，再为这条订阅选好会话，写下它要做的事。
 
+## 安装
+
+使用 DSH 0.2.2-rc.5 自带的 CLI。首次使用先打开一次 Desktop 初始化，再完全退出，然后在 PowerShell 安装：
+
+```powershell
+dsh plugin --profile desktop add dsh-mcp-events@1.0.0
+```
+
+版本 **1.0.0** 已发布到 [npm](https://www.npmjs.com/package/dsh-mcp-events/v/1.0.0)。也可从 [GitHub Release](https://github.com/JiaL12/dsh-mcp-events/releases/tag/v1.0.0) 下载安装包和 SHA-256 校验值。[版本说明与已知限制](RELEASE-NOTES.md)。
+
 ## 可以用在哪些地方
 
 - **项目维护**　通过 Hookdeck 接收 GitHub 的新 Issue，让有读取权限的 Agent 整理复现线索。
@@ -43,7 +53,3 @@ Agent 回复草案已准备好后，在同一个 DSH 窗口打开 **插件 → d
 下一条匹配的事件到达后，可在「历史」中查看投递结果和任务状态，打开对应会话查看 Agent 的执行过程。配置了文件验证时，还能看到报告是否通过检查。
 
 [安装与卸载](docs/INSTALL.zh-CN.md) · [四种场景的配置指南](docs/GUIDE.zh-CN.md) · [English](README.en.md)
-
-## 下载与兼容性
-
-支持 DeepSeek Harness Desktop 0.2.2-rc.5。安装包和 SHA-256 校验值见 [v1.0.0 下载页](https://github.com/JiaL12/dsh-mcp-events/releases/tag/v1.0.0)。[版本说明与已知限制](RELEASE-NOTES.md)。

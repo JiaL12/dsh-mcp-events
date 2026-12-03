@@ -1,6 +1,18 @@
 # Install on Windows
 
-If the Desktop CLI is already on your PATH and you have downloaded the candidate tarball, first initialize and quit Desktop as described below. Run the two commands from the download directory.
+## Install from npm
+
+Use the CLI bundled with DSH Desktop 0.2.2-rc.5. On first use, open Desktop once to initialize its profile, then fully quit before installing from PowerShell.
+
+```powershell
+dsh plugin --profile desktop add dsh-mcp-events@1.0.0
+```
+
+[Package on npm](https://www.npmjs.com/package/dsh-mcp-events/v/1.0.0)
+
+## Install from a local archive
+
+If the Desktop CLI is on your PATH, initialize and quit Desktop before running these commands from the directory containing the release tarball.
 
 ```powershell
 dsh plugin --profile desktop add .\dsh-mcp-events-1.0.0.tgz --ignore-scripts

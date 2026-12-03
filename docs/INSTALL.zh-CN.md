@@ -1,5 +1,17 @@
 # 在 Windows 上安装
 
+## 从 npm 安装
+
+使用 DSH 0.2.2-rc.5 自带的 CLI。首次使用先打开一次 Desktop 初始化，再完全退出，然后在 PowerShell 安装：
+
+```powershell
+dsh plugin --profile desktop add dsh-mcp-events@1.0.0
+```
+
+[npm 包页面](https://www.npmjs.com/package/dsh-mcp-events/v/1.0.0)
+
+## 从本地安装包安装
+
 如果 Desktop 的 CLI 已加入 PATH，下载正式安装包后，先按下文初始化并退出 Desktop，然后在下载目录执行以下两条命令。
 
 ```powershell

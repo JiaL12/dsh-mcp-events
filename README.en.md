@@ -4,6 +4,16 @@ Let a new event start work in DeepSeek Harness. When someone opens a GitHub issu
 
 Start by recording events. Once you see which ones need attention, give the subscription a Session and a task.
 
+## Install
+
+Use the CLI bundled with DSH Desktop 0.2.2-rc.5. On first use, open Desktop once to initialize its profile, then fully quit before installing from PowerShell.
+
+```powershell
+dsh plugin --profile desktop add dsh-mcp-events@1.0.0
+```
+
+Version **1.0.0** is available on [npm](https://www.npmjs.com/package/dsh-mcp-events/v/1.0.0). For a local archive, use the tarball and SHA-256 checksum from the [GitHub Release](https://github.com/JiaL12/dsh-mcp-events/releases/tag/v1.0.0). See the [release notes and known limitations](RELEASE-NOTES.md).
+
 ## What you can connect
 
 - **GitHub issues.** Connect a repository through Hookdeck and let an Agent with issue read access summarize reproduction steps.
@@ -39,7 +49,3 @@ Choose **Edit** on the subscription row, select **Wake the Agent**, choose a Ses
 When the next matching event arrives, open **History** to check delivery and task status or follow the receipt to the native Session. If you configured file verification, its result appears alongside the task outcome.
 
 [Install or uninstall](docs/INSTALL.md) · [Setup guides for four scenarios](docs/GUIDE.md) · [中文](README.md)
-
-## Download and compatibility
-
-Supports DeepSeek Harness Desktop 0.2.2-rc.5. Get the installer archive and SHA-256 checksum from the [v1.0.0 release](https://github.com/JiaL12/dsh-mcp-events/releases/tag/v1.0.0). See the [release notes and known limitations](RELEASE-NOTES.md).
