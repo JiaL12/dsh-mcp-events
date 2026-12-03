@@ -8,7 +8,7 @@ export async function nativeTargets(ctx,signal) {
   const workspaces=new Set((registry?.list?.() ?? []).map(workspace=>workspace.path).filter(Boolean));
   const sessions=[];
   for (const {header} of records) {
-    if (!header?.cwd || header.origin==='subagent' || archived.has(header.id)) continue;
+    if (!header?.cwd || header.origin==='subagent' || (header.delegationDepth??0)!==0 || archived.has(header.id)) continue;
     const target={id:header.id,workspace:header.cwd};
     if (typeof header.title==='string' && header.title.trim()) target.title=header.title;
     // Only inspect policy for already loaded sessions. An unloaded one is checked at delivery.

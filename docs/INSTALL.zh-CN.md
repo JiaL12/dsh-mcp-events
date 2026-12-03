@@ -3,7 +3,7 @@
 如果 Desktop 的 CLI 已加入 PATH，下载候选安装包后，先按下文初始化并退出 Desktop，然后在下载目录执行以下两条命令。
 
 ```powershell
-dsh plugin --profile desktop add .\dsh-mcp-events-1.0.0-rc.6.tgz --ignore-scripts
+dsh plugin --profile desktop add .\dsh-mcp-events-1.0.0-rc.7.tgz --ignore-scripts
 dsh plugin --profile desktop list dsh-mcp-events --depth 0
 ```
 
@@ -12,7 +12,7 @@ dsh plugin --profile desktop list dsh-mcp-events --depth 0
 ```powershell
 .\scripts\install.ps1
 # 已有压缩包时
-.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-1.0.0-rc.6.tgz
+.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-1.0.0-rc.7.tgz
 ```
 
 首次使用请先打开一次 Desktop，使其初始化 profile。欢迎界面中可以选择「添加 API Key → 稍后配置」进入主窗口。仅记录事件和 Dry Run 可以在配置模型前使用。等任务结束后完全退出再安装。默认安装到 desktop profile，初始订阅为空。要在隔离目录试装，在新的 PowerShell 中把 `DSH_HOME` 指到新目录后执行。SDK 用户可加 `-Profile sdk`。全新的独立目录优先用自动初始化的 SDK profile。
@@ -22,7 +22,7 @@ dsh plugin --profile desktop list dsh-mcp-events --depth 0
 在可信源码目录运行安装器，保留上一版安装包及其校验值。在 Desktop 暂停订阅，等在途任务结束后退出宿主，再备份该 profile 的 `cordis.patch.yml`、私有队列数据库及同目录的 SQLite 辅助文件。已有订阅保留原 ID、游标和唤醒记录。RC2 首次修改已有投递目标时会将队列标为 schema 5；回退 RC1 请恢复修改前的配套备份。
 
 ```powershell
-.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-1.0.0-rc.6.tgz
+.\scripts\install.ps1 -Package .\dist\dsh-mcp-events-1.0.0-rc.7.tgz
 .\scripts\install.ps1 -Action Verify
 # 选用上一版可信安装包回退
 .\scripts\install.ps1 -Package .\dist\dsh-mcp-events-0.9.0-dev.1.tgz

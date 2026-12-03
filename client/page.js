@@ -115,6 +115,9 @@ Object.assign(words,{
 Object.assign(words,{
   eventSubscriptions:['Event subscriptions','事件订阅'],
   chatDraft:['Conversation draft','对话草案'],reviewDraft:['Review draft','查看草案'],
+  oneFilter:['filter','条筛选'],oneField:['field','个字段'],priorityShort:['Priority','优先级'],recordOnlyChoice:['Record only','仅记录'],
+  reviewTaskHint:['Review the filter, task, Session and permissions. Saving will allow matching events to wake this Session.','请核对过滤条件、任务、会话和权限。授权保存后，匹配的事件才可唤醒该会话。'],
+  authorizeChatTask:['Authorize wake and save','授权唤醒并保存'],
   reviewChatHint:['Review the source, parameters and retained fields. Saving starts this subscription.','核对来源、接收参数和保留字段，点击「保存订阅」后才开始接收。'],
   chatDraftExpired:['Draft expired. Prepare a new one in chat.','草案已失效，请在对话中重新准备。'],
   draftsUnavailable:['Conversation drafts are temporarily unavailable.','对话草案暂时无法读取。'],

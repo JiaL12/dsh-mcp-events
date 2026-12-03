@@ -8,6 +8,18 @@ const read=path=>readFileSync(new URL(path,import.meta.url),'utf8');
 const scenarios=JSON.parse(read('../demo/scenarios.json'));
 const editor=runInNewContext(read('../client/editor.js')+'\n;({routeDraft,presetRoute})',{structuredClone,scenarioPresets:scenarios});
 
+test('chat task review checks host permission and current workspace regardless of how the target ID was entered',()=>{
+  const review=runInNewContext(read('../client/editor.js')+'\n;taskReviewProblem');
+  const target={id:'one',workspace:'F:/Lab',hostMode:'read-only'},targets={sessions:[target]};
+  const route={sessionId:'one',workspace:'f:/lab/',sandboxMode:'read-only'};
+  assert.equal(review(route,'existing',targets),undefined);
+  for(const kind of ['existing','manual','dedicated']){
+    assert.equal(review({...route,sandboxMode:'workspace-write'},kind,targets),'sandbox-mode-mismatch');
+    assert.equal(review({...route,workspace:'F:/Other'},kind,targets),'session-directory-mismatch');
+  }
+  assert.equal(review(route,'existing',{sessions:[]}),'missingSessionHint');
+});
+
 test('a stalled draft lookup leaves subscription polling live and cannot update a closed settings page',async()=>{
   const timers=new Set(),updates=[],unexpected=[];
   const poll=runInNewContext(read('../client/manager.js')+'\n;pollSettings',{

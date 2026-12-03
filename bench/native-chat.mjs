@@ -27,7 +27,7 @@ try{
     assert.equal(u.href,'https://api.deepseek.com/anthropic/v1/messages');
     const request=JSON.parse(init.body);
     assert.equal(request.model,trace.model);
-    assert(trace.requests.length<12,'model request budget');
+    assert(trace.requests.length<16,'model request budget');
     const available=request.tools?.map(t=>t.name).filter(n=>n.startsWith('events_'));
     const entry={available};trace.requests.push(entry);
     const response=await originalFetch(url,{...init,signal:AbortSignal.any([init.signal,AbortSignal.timeout(45000)].filter(Boolean))});
@@ -107,6 +107,48 @@ try{
   assert.equal(receipt.reason,'observe-only');assert.equal(receipt.attempts,0);
   assert.equal(JSON.parse(receipt.mapped_data).run,'reviewed-run');
   trace.operatorSave={method:'settings.mutate',subscriptionsAfter:ctx.get('dshMcpEvents').overview().length,reason:receipt.reason,attempts:receipt.attempts,retained:JSON.parse(receipt.mapped_data)};
+  const prompt='为 linear-fit 的实验完成事件准备另一份待我核对的订阅。只在样本数 metrics.samples 至少 20 时处理，保留 run 和 metrics.samples。沿用当前会话的工作区可写权限，在当前会话执行「汇总本次实验的运行编号和样本数」。最多唤醒 2 次，优先级 4，使用 Poll。请实际准备草案。';
+  const fullTurn=await turn(prompt,'user');
+  assert(fullTurn.calls.includes('events_draft'));
+  const current=ctx.get('dshMcpEvents');
+  const proposals=current.chat.list();assert.equal(proposals.length,1);
+  const full=current.chat.read(proposals[0].id);
+  trace.proposedConditions=full.projection?.where;
+  assert.equal(full.arguments.project,'linear-fit');
+  assert.deepEqual(Object.values(full.projection.fields).sort(),['metrics.samples','run']);
+  // This fixture server already requires data.project to equal the subscription argument.
+  // An identical local predicate has no effect on the set of events it delivers.
+  const conditions=full.projection.where.filter(c=>!(c.path==='project'&&c.op==='eq'&&c.value===full.arguments.project));
+  assert.deepEqual(conditions,[{path:'metrics.samples',op:'gte',value:20}]);
+  assert.equal(full.wake,true);assert.equal(full.sessionId,sessionId);assert.equal(full.workspace,work);
+  assert.equal(full.sandboxMode,'workspace-write');assert.match(full.instruction,/运行编号/);assert.match(full.instruction,/样本数/);
+  assert.equal(full.maxWakes,2);assert.equal(full.schedule.priority,4);assert.equal(full.transport,'poll');
+  assert.equal(current.overview().length,2);assert(!fs.readFileSync(patch,'utf8').includes(full.id));
+  const descriptor=(await current.describe('lab')).find(d=>d.name===full.event);
+  const simulate=samples=>current.dryRun({descriptor,route:full,format:'data',sample:{project:'linear-fit',run:'example',metrics:{samples,rmse:0.05}}}).decision;
+  assert.equal(simulate(19),'filtered');assert.equal(simulate(20),'eligible');
+  trace.taskSuggestion={prompt,event:full.event,filters:full.projection.where,instruction:full.instruction,target:'current',sandbox:full.sandboxMode,
+    transport:full.transport,maxWakes:full.maxWakes,priority:full.schedule.priority,persisted:false,dryRun:{samples19:'filtered',samples20:'eligible'}};
+  fs.writeFileSync(path.join(DSH_MCP_TEST_RUN,'editor.local.json'),JSON.stringify({full,descriptor,targets:await current.targets()}));
+  const taskForm=settings.describe().find(d=>d.ns==='mcp-events');
+  await settings.mutate(taskForm.ns,[{op:'set',path:['subscriptions'],value:[...taskForm.value.subscriptions,full]}],taskForm.revision);
+  const waitFor=async fn=>{
+    const deadline=Date.now()+30000;
+    while(Date.now()<deadline){const value=await fn();if(value)return value;await sleep(150);}
+    throw Error('TASK_REVIEW_ACCEPTANCE_TIMEOUT');
+  };
+  const live=()=>ctx.get('dshMcpEvents');
+  await waitFor(()=>live()?.overview().some(r=>r.id===full.id&&r.polls>0));
+  const publish=(run,samples)=>fs.writeFileSync(path.join(work,'result.json'),JSON.stringify({
+    timestamp:new Date().toISOString(),data:{project:'linear-fit',run,metrics:{samples,rmse:0.05}}
+  }));
+  publish('below-threshold',19);
+  await waitFor(async()=>(await live().history({id:full.id,limit:8})).rows.some(r=>r.reason==='filtered'&&r.attempts===0));
+  await turn(null,'dsh-mcp-events',()=>publish('approved-run',20));
+  const accepted=await waitFor(async()=>(await live().history({id:full.id,limit:8})).rows.find(r=>
+    r.state==='delivered'&&JSON.parse(r.mapped_data??'{}')?.run==='approved-run'));
+  assert.equal(accepted.attempts,1);
+  trace.taskApproval={method:'settings.mutate',belowThresholdWakeAttempts:0,atThresholdWakeAttempts:accepted.attempts};
 }finally{
   globalThis.fetch=originalFetch;
   fs.writeFileSync(path.join(DSH_MCP_TEST_RUN,'chat-trace.json'),JSON.stringify(trace,null,2));

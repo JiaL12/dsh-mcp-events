@@ -6,12 +6,13 @@ import {simulateRoute} from '../src/debug.js';
 const object=properties=>({type:'object',properties,additionalProperties:false});
 const event={name:'job.completed',delivery:['poll'],inputSchema:{...object({project:{type:'string'},action:{type:'string',const:'completed'},password:{type:'string',writeOnly:true},bindings:{type:'array',items:{type:'string',writeOnly:true}}}),required:['project','action']},
   payloadSchema:object({run:{type:'string',description:'Untrusted catalog text'},token:{type:'string'}})};
-function fixture(){
+function fixture(overrides={}){
   let timestamp=1,validated=0;
   const chat=chatService({connections:new Map([['lab',{endpoint:'https://private.example/mcp',bearerRef:'PRIVATE_REF'}]]),
     overview:()=>[{id:'one',status:'polling',cursor:'private-cursor',queue:{pending:3},workspace:'/private'}],
-    describe:async()=>[event],dryRun:({route,descriptor})=>simulateRoute({...route,args:route.arguments},{transport:'auto'},descriptor,{}),
-    validateRoute:()=>{validated++;}},()=>timestamp);
+    describe:async()=>[event],dryRun:({route,descriptor})=>simulateRoute({...route,args:route.arguments},{transport:route.transport},descriptor,{}),
+    targets:async()=>({sessions:[{id:'one',title:'Lab',workspace:'/work/lab'}]}),
+    validateRoute:()=>{validated++;},...overrides},()=>timestamp);
   const tools={};let guard;mountChatTools({inject:(_,fn)=>fn({tools:{guard:fn=>{guard=fn;},register:def=>{tools[def.name]=def;}}})},chat);
   return {chat,tools,guard,validated:()=>validated,expire:()=>{timestamp+=16*60000;}};
 }
@@ -57,4 +58,43 @@ test('invalid schema parameters and unauthorized fields do not create reviewable
     {arguments_json:'{"project":"a","bindings":["private"]}'},{arguments_json:'{"project":"a"}',fields:['token']},{arguments_json:'{"project":"a"}',fields:['absent']},
     {connection:'https://other.invalid'},{event:'not-listed'}])await assert.rejects(chat.prepare(input,'one'));
   assert.deepEqual(chat.list(),[]);
+});
+
+test('task, target, filters and scheduling are reviewable without granting authority',async()=>{
+  const {chat,tools}=fixture();
+  const input={arguments_json:'{"project":"A"}',fields:['run'],filters:[{path:'run',op:'eq',value:'A'}],
+    task:{session:'Lab',instruction:'Summarize this run.'},options:{transport:'poll',maxWakes:2,schedule:{priority:4}}};
+  const result=JSON.parse(await tools.events_draft.execute(input,context()));
+  assert.equal(result.status,'draft_only');assert.equal(result.wake,false);
+  const suggestion=chat.read(result.id);
+  assert.equal(suggestion.sessionId,'one');assert.equal(suggestion.workspace,'/work/lab');
+  assert.equal(suggestion.sandboxMode,'read-only');assert.deepEqual(suggestion.projection.where,input.filters);
+  assert.deepEqual(suggestion.schedule,input.options.schedule);
+  for(const extra of [{task:{...input.task,workspace:'/elsewhere'}},{task:{...input.task,createSession:true}},
+    {options:{webhook:{url:'invalid'}}},{filters:[{path:'token',op:'eq',value:'private'}]},
+    {filters:[{path:'run',op:'gte',value:20}]},{options:{transport:'push'}},
+    {task:{...input.task,session:'missing'}}])await assert.rejects(chat.prepare({...input,...extra},'one'));
+  assert.equal(chat.list()[0].id,result.id);
+  const ambiguous=fixture({targets:async()=>({sessions:[{id:'a',title:'Lab'},{id:'b',title:'Lab'}]})});
+  await assert.rejects(ambiguous.chat.prepare(input,'one'),/EXACT_ID/);
+});
+
+test('a turn that becomes mixed, ends or is replaced during discovery cannot stage a task',async()=>{
+  for(const next of [[{type:'user/message',data:{source:{kind:'dsh-mcp-events'}}}],[{type:'turn/end'}],
+    [{type:'turn/start',seq:12},{type:'user/message',data:{source:{kind:'user'}}}]]){
+    let finish;const ex=context(),events=ex.agent.session.snapshotEvents();
+    ex.agent.session.snapshotEvents=()=>events;
+    const {chat,tools}=fixture({describe:()=>new Promise(resolve=>{finish=resolve;})});
+    const result=tools.events_draft.execute({arguments_json:'{"project":"A"}',task:{instruction:'Summarize'}},ex);
+    events.push(...next);finish([event]);
+    assert.equal(await result,'INTERACTIVE_ROOT_CONVERSATION_REQUIRED');assert.deepEqual(chat.list(),[]);
+  }
+});
+
+test('delegation metadata and mixed sources also block the native management tools',()=>{
+  const {guard}=fixture();
+  const child=context();child.agent.options={subagentDepth:1};
+  const mixed=context();mixed.agent.session.snapshotEvents=()=>[{type:'turn/start'},...['user','schedule'].map(kind=>({type:'user/message',data:{source:{kind}}}))];
+  for(const ex of [child,mixed,context('user',{origin:'subagent'}),context('dsh-mcp-events')])
+    for(const name of ['plugin_manager','schedule_create','schedule_edit'])assert.ok(guard({...ex,name}));
 });

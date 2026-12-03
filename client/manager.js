@@ -157,7 +157,7 @@ function Page({form,t,api,navigate}) {
   const selected=rows?.find(r=>r.id===picked)??rows?.[0];
   const label=k=>k&&Object.hasOwn(words,k)?t(k):String(k??t('none'));
   function button(key,fn,disabled=false,style=''){return h('button',{type:'button',className:'op-'+key+' '+style,disabled:busy||disabled,onClick:fn},t(key));}
-  async function commit(editor,draft) {
+  async function commit(editor,draft,checkTarget) {
     if(busy)return;
     setBusy(true);
     try {
@@ -166,6 +166,7 @@ function Page({form,t,api,navigate}) {
       const connection=list=>list.find(c=>c.id===draft.connection);
       if(JSON.stringify(connection(editor.connections))!==JSON.stringify(connection(connections)))throw Error(t('staleDraft'));
       if(!replace&&routes.some(r=>r.id===draft.id))throw Error(t('duplicateId'));
+      if(checkTarget)await checkTarget();
       await api.validateRoute(draft);
       await save('subscriptions',replace?routes.map(r=>r.id===draft.id?draft:r):[...routes,draft],state.revision);
       closeEditor(draftKey(editor.source));pick(draft.id);tell(t('ok'));
@@ -175,7 +176,7 @@ function Page({form,t,api,navigate}) {
     const editor=editors[key];
     return editor?h(RouteEditor,{source:editor.source,copy:editor.copy,proposal:editor.proposal,connections:editor.connections,initialConnection:editor.initialConnection,api,t,row,showConnection:id=>setLocate({id}),
       pause:()=>act(async()=>{if(!await api.pause(row.id))throw Error(t('stale'));}),
-      commit:draft=>commit(editor,draft),close:()=>closeEditor(key),busy:busy||!ready}):null;
+      commit:(draft,checkTarget)=>commit(editor,draft,checkTarget),close:()=>closeEditor(key),busy:busy||!ready}):null;
   }
   function subscription(row) {
     const route=routes.find(r=>r.id===row.id),key='row:'+row.id;

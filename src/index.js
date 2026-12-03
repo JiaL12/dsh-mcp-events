@@ -536,13 +536,14 @@ export function start(ctx, config, options = {}) {
     try {candidate.check(last); } finally {if(!store)candidate.close();}
     return true;
   }
-  const chat=chatService({connections,overview,describe,dryRun,validateRoute});
+  const targets=()=>nativeTargets(ctx,discoveryAbort.signal);
+  const chat=chatService({connections,overview,describe,dryRun,validateRoute,targets});
   return Object.freeze({chat,status,cancel,resume,discover,describe,validateRoute,validateConnection,
     testConnection,watchCatalog,describeRoute,prepareRemoval,reviewRemoval,confirmRemoval,history,overview,dryRun,receiptTarget,
     diagnostics:()=>supportReport(overview(),[...connections.keys()].map(id=>probes.get(id))),hostConnections:()=>nativeConnections(ctx),
     pendingDisposition:id=>pausedStore(id).pendingDisposition(id),
     discardPending:request=>pausedStore(request.id).discardPending(request),
-    targets:()=>nativeTargets(ctx,discoveryAbort.signal),dispose() {
+    targets,dispose() {
     return disposeTask ??= (async () => {
       stopMaintenance?.();
       discoveryAbort.abort();

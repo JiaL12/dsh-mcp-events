@@ -86,6 +86,18 @@ function ProjectionEditor({projection,schema,update,t}) {
     }},t('addCondition')));
 }
 
+function sameDirectory(a,b) {
+  return /^[A-Za-z]:[\\/]/.test(a)&&/^[A-Za-z]:[\\/]/.test(b)
+    ? a.replaceAll('/','\\').replace(/\\+$/,'').toLowerCase()===b.replaceAll('/','\\').replace(/\\+$/,'').toLowerCase()
+    : a===b;
+}
+function taskReviewProblem(route,kind,targets) {
+  const target=targets?.sessions.find(s=>s.id===route.sessionId);
+  if(!target&&kind==='existing')return 'missingSessionHint';
+  if(target?.workspace&&!sameDirectory(route.workspace,target.workspace))return 'session-directory-mismatch';
+  if(target?.hostMode&&target.hostMode!==route.sandboxMode)return 'sandbox-mode-mismatch';
+}
+
 function RouteEditor({source,copy,proposal,connections,initialConnection,api,t,commit,close,busy,row,pause,showConnection}) {
   const fixed=Boolean(source&&!copy);
   const [draft,setDraft]=useState(()=>({...routeDraft(source,initialConnection??(connections.length===1?connections[0].id:''),copy),...proposal}));
@@ -136,10 +148,8 @@ function RouteEditor({source,copy,proposal,connections,initialConnection,api,t,c
   const descriptor=catalog?.find(e=>e.name===draft.event);
   const validSchema=descriptor&&!descriptor.unsupported;
   const session=targets?.sessions.find(s=>s.id===draft.sessionId);
-  const sameDirectory=(a,b)=>/^[A-Za-z]:[\\/]/.test(a)&&/^[A-Za-z]:[\\/]/.test(b)
-    ? a.replaceAll('/','\\').replace(/\\+$/,'').toLowerCase()===b.replaceAll('/','\\').replace(/\\+$/,'').toLowerCase()
-    : a===b;
   const conflict=session?.workspace&&draft.workspace&&!sameDirectory(draft.workspace,session.workspace);
+  const taskReviewBlocked=proposal&&draft.wake&&taskReviewProblem(draft,targetKind,targets);
   const moving=fixed&&['sessionId','workspace','sandboxMode'].some(k=>draft[k]!==source[k]);
   const pending=moving&&row?.queue?.pending>0;
   const signature=JSON.stringify([draft.sessionId,draft.workspace,draft.sandboxMode,row?.queue?.pending]);
@@ -157,6 +167,7 @@ function RouteEditor({source,copy,proposal,connections,initialConnection,api,t,c
     if(!validSchema)throw Error(descriptor?.unsupported??t('noDescriptor'));
     const route={...draft,id:draft.id||generatedId,arguments:jsonObject(argsText,t)};
     if(!route.wake){
+      if(proposal)delete route.instruction;
       for(const key of ['workspace','sessionId','sandboxMode','createSession','verify']){
         if(fixed&&source.sessionId&&source[key]!==undefined)route[key]=source[key];
         else delete route[key];
@@ -179,6 +190,18 @@ function RouteEditor({source,copy,proposal,connections,initialConnection,api,t,c
       setPreview(result.rejection?t('notForwarded')+' · '+result.rejection:JSON.stringify(result.data,null,2));
     }catch(e){setPreview(e.message);}
   }
+  async function saveReviewed() {
+    try {
+      const route=assemble();
+      async function checkTarget(){
+        const latest=await api.targets();
+        setTargets(latest);
+        const problem=taskReviewProblem(route,targetKind,latest);
+        if(problem)throw Error(problem);
+      }
+      await commit(route,proposal&&route.wake?checkTarget:undefined);
+    }catch(e){setError(Object.hasOwn(words,e.message)?t(e.message):e.message);}
+  }
   const schedule=draft.schedule??{};
   const scheduling=(key,value)=>patch({schedule:{...schedule,[key]:value}});
   const outputNames=draft.projection?Object.keys(draft.projection.fields):draft.issue?['repository','number','action']:[];
@@ -189,15 +212,16 @@ function RouteEditor({source,copy,proposal,connections,initialConnection,api,t,c
   const filters=draft.projection?.where??[];
   const filterText=filters.map(c=>c.path+' '+({eq:'=',gte:'≥',lte:'≤'}[c.op])+' '+String(c.value)).join(' · ');
   const fieldMeta=[
-    outputNames.length&&outputNames.length+' '+t('fieldCount'),
-    filters.length&&filters.length+' '+t('filterCount'),
+    outputNames.length&&outputNames.length+' '+t(outputNames.length===1?'oneField':'fieldCount'),
+    filters.length&&filters.length+' '+t(filters.length===1?'oneFilter':'filterCount'),
   ].filter(Boolean).join(' · ');
   const advancedMeta=[
     draft.transport&&draft.transport!=='auto'&&draft.transport,
     draft.verify?.file&&t('verifyActive'),
     draft.maxWakes!=null&&t('maxWakesShort')+' '+draft.maxWakes,
     draft.maxAgeMs>0&&t('maxAge')+' · '+draft.maxAgeMs,
-    (schedule.by||schedule.merge||schedule.priority||schedule.expiresMs)&&t('advanced'),
+    schedule.priority!=null&&t('priorityShort')+' '+schedule.priority,
+    (schedule.by||schedule.merge||schedule.expiresMs)&&t('advanced'),
   ].filter(Boolean).join(' · ');
   const filterNote=filterText?h('div',{className:'filterNote'},t('activeFilters'),' ',h('code',null,filterText)):null;
   const writingPreset=['monitor.alert','research.experiment.completed'].includes(draft.event) &&
@@ -210,7 +234,7 @@ function RouteEditor({source,copy,proposal,connections,initialConnection,api,t,c
   const missing=(draft.wake?[['sessionId','session'],['workspace','workspace'],['instruction','template']]:[]).filter(([k])=>!draft[k]?.trim());
   return h('fieldset',{className:'formBody ruleEditor',disabled:busy},
     h('div',{className:'heading'},h('h4',null,t(fixed?'edit':copy?'duplicate':'add')),action('cancel',close)),
-    proposal?h('p',{className:'muted'},t('reviewChatHint')):null,
+    proposal?h('p',{className:'muted'},t(draft.wake?'reviewTaskHint':'reviewChatHint')):null,
     fixed?h('p',{className:'muted'},t('editHint')):null,
     copy&&!draft.wake?h('p',{className:'muted'},t('copyWakeHint')):null,
     h('div',{className:'editorColumns'},h('div',{className:'sourceFields'},
@@ -242,7 +266,7 @@ function RouteEditor({source,copy,proposal,connections,initialConnection,api,t,c
       h('h5',{id:actionGroup+'-label'},t('eventAction')),h('div',{className:'actionInputs'},
       h('div',{className:'segmented modeChoice',role:'radiogroup','aria-labelledby':actionGroup+'-label'},
         ...[false,true].map(wake=>h('label',{key:String(wake),className:'check'},
-          h('input',{type:'radio',name:actionGroup,checked:Boolean(draft.wake)===wake,onChange:()=>patch({wake,sandboxMode:draft.sandboxMode??'read-only'})}),t(wake?'wake':'observe-only')))),
+          h('input',{type:'radio',name:actionGroup,checked:Boolean(draft.wake)===wake,onChange:()=>patch({wake,sandboxMode:draft.sandboxMode??'read-only'})}),t(wake?'wake':'recordOnlyChoice')))),
       !draft.wake?h('small',null,t('recordHint')):h(React.Fragment,null,
       targetError?h('p',{className:'callout danger',role:'alert'},targetError):null,
       h('fieldset',{className:'formBody'},h('legend',null,t('targetMethod')),h('div',{className:'segmented targetChoice'},
@@ -300,5 +324,5 @@ function RouteEditor({source,copy,proposal,connections,initialConnection,api,t,c
       needsPause?h('p',{className:'callout warn'},t('pauseToEdit'),' ',action('pauseHere',pause,['cancelling','resuming'].includes(row?.status))):null,
       missing.length?h('p',{className:'callout info'},t('missingFields')+' · '+missing.map(([,label])=>t(label)).join(' · ')):null,
       pending?h('label',{className:'check callout warn'},h('input',{type:'checkbox',checked:approved===signature,onChange:e=>approve(e.target.checked?signature:'')}),t('movePending')+' ('+row.queue.pending+')'):null,
-      h('div',{className:'editorFooter'},action('cancel',close),action('save',async()=>{try{await commit(assemble());}catch(e){setError(Object.hasOwn(words,e.message)?t(e.message):e.message);}},needsPause||(draft.wake&&!!conflict)||(pending&&approved!==signature)||missing.length>0))):null);
+      h('div',{className:'editorFooter'},action('cancel',close),action(proposal&&draft.wake?'authorizeChatTask':'save',saveReviewed,Boolean(taskReviewBlocked)||needsPause||(draft.wake&&!!conflict)||(pending&&approved!==signature)||missing.length>0))):null);
 }

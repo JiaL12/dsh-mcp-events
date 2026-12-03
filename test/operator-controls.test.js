@@ -34,7 +34,7 @@ test('history pages use stable sequence cursors and search only the selected rou
 });
 
 test('target picker reads visible native headers and workspace registry without activating Sessions',async ()=>{
-  const records=[{id:'ok',cwd:'/one'},{id:'sub',cwd:'/private',origin:'subagent'},{id:'archived',cwd:'/private'},{id:'unset'}].map(header=>({header}));
+  const records=[{id:'ok',cwd:'/one'},{id:'sub',cwd:'/private',origin:'subagent'},{id:'child',cwd:'/private',delegationDepth:1},{id:'archived',cwd:'/private'},{id:'unset'}].map(header=>({header}));
   const registry={archivedSessionIds:['archived'],list:()=>[{path:'/workspace'}]};
   const query={listSessions:async ()=>records}, signal=new AbortController().signal;
   const cold={get:key=>key==='workspaceRegistry'?registry:query};

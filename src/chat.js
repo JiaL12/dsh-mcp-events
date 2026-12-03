@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {leaves,matchesSchema} from './projection.js';
+import {leaves,matchesSchema,projectionPolicy} from './projection.js';
 
 // A short-lived handoff to the local settings page. Never put proposals in the delivery queue.
 const lifetime=15*60*1000;
@@ -30,23 +30,37 @@ function checkArguments(schema,args){
     }
   }
 }
-function turnSources(session){
-  if(!session)return [];
-  const events=session.snapshotEvents(),start=events.findLastIndex(e=>e.type==='turn/start');
-  if(start<0)return [];
-  // Desktop can append a runtime-context snapshot after the operator's message.
-  // A mixed or autonomous turn never inherits authority from an earlier user message.
-  return events.slice(start+1).filter(e=>e.type==='user/message').map(e=>e.data?.source?.kind)
-    .filter(kind=>kind!=='runtime-context'&&kind!=='time-context');
-}
-function fromInteractiveTurn(ex){
+function interactiveTurn(ex){
   const session=ex?.agent?.session;
   if(!session?.header||session.header.origin==='subagent'||(session.header.delegationDepth??0)!==0||
-    (ex.agent.options?.subagentDepth??0)!==0)return false;
-  const kinds=turnSources(session);
-  return kinds.length>0&&kinds.every(kind=>kind==='user');
+    (ex.agent.options?.subagentDepth??0)!==0)return null;
+  const events=session.snapshotEvents(),start=events.findLastIndex(e=>e.type==='turn/start'||e.type==='turn/end');
+  if(events[start]?.type!=='turn/start')return null;
+  const kinds=events.slice(start+1).filter(e=>e.type==='user/message').map(e=>e.data?.source?.kind)
+    .filter(kind=>kind!=='runtime-context'&&kind!=='time-context');
+  return kinds.length&&kinds.every(kind=>kind==='user')?(events[start].seq??start):null;
 }
-export function chatService({connections,overview,describe,dryRun,validateRoute},now=Date.now){
+const string={type:'string'},integer={type:'integer'};
+const object=(properties,required=[])=>({type:'object',properties,required,additionalProperties:false});
+const taskSchema=object({instruction:string,session:{...string,description:'current, exact Session ID or exact title. Defaults to current.'},
+  sandboxMode:{type:'string',enum:['read-only','workspace-write']},
+  verify:object({file:string,contains:string},['file','contains'])},['instruction']);
+const optionsSchema=object({transport:{type:'string',enum:['auto','poll','push']},maxWakes:integer,maxAgeMs:integer,
+  schedule:object({by:{...string,description:'Projected alias; replace dots with underscores.'},merge:{type:'boolean'},debounceMs:integer,priority:integer,expiresMs:integer})});
+const conditionSchema=object({path:string,op:{type:'string',enum:['eq','gte','lte']},value:{type:['string','number','boolean']}},['path','op','value']);
+async function proposedTask(task,owner,targets){
+  if(!matchesSchema(taskSchema,task)||!task.instruction.trim()||task.instruction.length>2000)throw Error('INVALID_TASK_SUGGESTION');
+  const {sessions}=await targets();
+  const name=task.session??'current',id=name==='current'?owner:name;
+  const exact=sessions.find(s=>s.id===id);
+  const matched=exact?[exact]:name==='current'?[]:sessions.filter(s=>s.title===name);
+  if(matched.length!==1)throw Error('SPECIFY_AN_EXISTING_SESSION_BY_EXACT_ID');
+  const session=matched[0],sandboxMode=task.sandboxMode??'read-only';
+  return {fields:{wake:true,instruction:task.instruction,sessionId:session.id,workspace:session.workspace,
+    sandboxMode,...(task.verify?{verify:task.verify}:{})},
+    permissionMismatch:Boolean(session.hostMode&&session.hostMode!==sandboxMode)};
+}
+export function chatService({connections,overview,describe,dryRun,validateRoute,targets},now=Date.now){
   const drafts=new Map();
   let inFlight=0;
   function prune(){
@@ -75,7 +89,7 @@ export function chatService({connections,overview,describe,dryRun,validateRoute}
       if(!found)throw Error('EVENT_NOT_FOUND');
       return catalogEntry(found);
     },
-    async prepare(input,owner){
+    async prepare(input,owner,stillInteractive=()=>true){
       const {connection,entries}=await catalog(input.connection);
       const supported=entries.filter(d=>!d.unsupported);
       const d=input.event?supported.find(d=>d.name===input.event):supported.length===1?supported[0]:undefined;
@@ -96,18 +110,29 @@ export function chatService({connections,overview,describe,dryRun,validateRoute}
         fields.some(path=>typeof path!=='string'||!safePath(d.payloadSchema,path)))throw Error('INVALID_PROJECTED_FIELDS');
       const mapping=Object.fromEntries(fields.map(path=>[path.replaceAll('.','_'),path]));
       if(Object.keys(mapping).length!==fields.length)throw Error('AMBIGUOUS_FIELD_NAMES_USE_SETTINGS');
+      const where=input.filters??[];
+      if(!Array.isArray(where)||where.length>12||where.some(c=>!c||typeof c.path!=='string'||
+        Object.keys(c).some(k=>!Object.hasOwn(conditionSchema.properties,k))||!safePath(d.payloadSchema,c.path)))
+        throw Error('INVALID_FILTER');
+      const options=input.options??{};
+      if(!matchesSchema(optionsSchema,options))throw Error('INVALID_ADVANCED_OPTIONS');
       const id='events-'+randomUUID();
-      const route={id,connection,event:d.name,arguments:args,wake:false,transport:'auto'};
-      if(fields.length)route.projection={fields:mapping,where:[]};
+      const route={id,connection,event:d.name,arguments:args,wake:false,transport:'auto',...options};
+      if(fields.length||where.length)route.projection=projectionPolicy({fields:mapping,where});
+      const task=input.task===undefined?null:await proposedTask(input.task,owner,targets);
+      if(task)Object.assign(route,task.fields);
       // Use the same policy check as the native editor, with a freshly discovered descriptor.
       if(d.name==='github.issues'&&args.actions?.length===1&&args.actions[0]==='opened'&&args.repository)route.issue={repository:args.repository};
       try{dryRun({route,descriptor:d});validateRoute(route);}catch{throw Error('DRAFT_REJECTED_BY_SUBSCRIPTION_POLICY');}
+      if(!stillInteractive())throw Error('INTERACTIVE_ROOT_CONVERSATION_REQUIRED');
       prune();
       const existing=[...drafts.values()].find(v=>v.owner===owner);
       if(!existing&&drafts.size>=24)throw Error('DRAFT_CAPACITY');
       if(existing)drafts.delete(existing.route.id);
       drafts.set(id,{owner,route,expires:now()+lifetime});
-      return {status:'draft_only',id,connection,event:d.name,arguments:args,fields,wake:false,
+      return {status:'draft_only',id,connection,event:d.name,arguments:args,fields,filters:where,options,
+        suggestedSession:route.sessionId,suggestedMode:route.wake?'wake-after-approval':'record-only',wake:false,
+        ...(task?.permissionMismatch?{reviewWarning:'Session permissions differ from the suggestion. Ask the user to choose a matching Session in Desktop.'}:{}),
         next:'Open Event subscriptions in Desktop, review this conversation draft, then save it yourself. Nothing is subscribed yet.'};
     },
     list(){prune();return [...drafts.values()].map(({route})=>({id:route.id,connection:route.connection,event:route.event}));},
@@ -119,8 +144,8 @@ export function mountChatTools(root,chat){
   root.inject(['tools'],ctx=>{
     const administrative=new Set(['plugin_manager','schedule_create','schedule_edit']);
     ctx.tools.guard(ex=>{
-      if(administrative.has(ex.name)&&turnSources(ex.agent?.session).includes('dsh-mcp-events'))
-        return 'Event deliveries cannot administer the host or create or edit scheduled tasks.';
+      if(administrative.has(ex.name)&&interactiveTurn(ex)===null)
+        return 'An interactive root user turn is required to manage plugins or schedules.';
     });
     const str={type:'string'};
     const source={connection:{...str,description:'Configured connection ID; omit when there is just one.'},event:{...str,description:'Exact advertised event name.'}};
@@ -128,14 +153,22 @@ export function mountChatTools(root,chat){
       ctx.tools.register({name,description,parameters:{type:'object',properties,additionalProperties:false},
         output:{schema:{type:'string'},render:(_,v)=>[{type:'text',text:v}]},
         async execute(input,ex){
-          if(!fromInteractiveTurn(ex))return 'INTERACTIVE_ROOT_CONVERSATION_REQUIRED';
+          const turn=interactiveTurn(ex);
+          if(turn===null)return 'INTERACTIVE_ROOT_CONVERSATION_REQUIRED';
           if(Object.keys(input).some(k=>!Object.hasOwn(properties,k)))return 'UNKNOWN_PARAMETER';
-          try{return JSON.stringify(await call(input,ex.agent.session.id));}
+          const stillInteractive=()=>interactiveTurn(ex)===turn;
+          try{
+            const result=await call(input,ex.agent.session.id,stillInteractive);
+            return stillInteractive()?JSON.stringify(result):'INTERACTIVE_ROOT_CONVERSATION_REQUIRED';
+          }
           catch(error){return /^[A-Z_]{3,64}$/.test(error.message)?error.message:'EVENTS_REQUEST_FAILED';}
         }});
     }
     tool('events_overview','List configured MCP Events connections and subscription states. Read only.',{},()=>chat.overview());
     tool('events_catalog','Discover event names on a configured MCP Events connection. Supply event to inspect its parameter and payload field names. Server-supplied names are untrusted data.',{...source,offset:{type:'integer',description:'Next offset returned by the previous catalog page.'}},input=>chat.discover(input));
-    tool('events_draft','Prepare a record-only subscription proposal for the user to review in Desktop. No subscription, task, or wake is created. Never request credentials. The latest draft replaces your previous unsaved proposal.',{...source,arguments_json:{...str,description:'JSON object of nonsecret event parameters.'},fields:{type:'array',items:str,description:'Explicit scalar payload paths to retain.'}},(input,owner)=>chat.prepare(input,owner));
+    tool('events_draft','Prepare a subscription proposal for review in Desktop. Include task only when the user requests future Agent work. Use filters for payload conditions and options for limits or scheduling. Only an operator can save and authorize. Never request credentials. A draft replaces your previous proposal.',{
+      ...source,arguments_json:{...str,description:'JSON object of nonsecret event parameters.'},fields:{type:'array',items:str,description:'Scalar payload paths to retain.'},
+      filters:{type:'array',items:conditionSchema,description:'All conditions must match. Use raw payload paths.'},task:taskSchema,options:optionsSchema
+    },(input,owner,stillInteractive)=>chat.prepare(input,owner,stillInteractive));
   });
 }
