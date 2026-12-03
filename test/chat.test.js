@@ -6,14 +6,14 @@ import {simulateRoute} from '../src/debug.js';
 const object=properties=>({type:'object',properties,additionalProperties:false});
 const event={name:'job.completed',delivery:['poll'],inputSchema:{...object({project:{type:'string'},action:{type:'string',const:'completed'},password:{type:'string',writeOnly:true},bindings:{type:'array',items:{type:'string',writeOnly:true}}}),required:['project','action']},
   payloadSchema:object({run:{type:'string',description:'Untrusted catalog text'},token:{type:'string'}})};
-function fixture(overrides={}){
+function fixture(overrides={},agents){
   let timestamp=1,validated=0;
   const chat=chatService({connections:new Map([['lab',{endpoint:'https://private.example/mcp',bearerRef:'PRIVATE_REF'}]]),
     overview:()=>[{id:'one',status:'polling',cursor:'private-cursor',queue:{pending:3},workspace:'/private'}],
     describe:async()=>[event],dryRun:({route,descriptor})=>simulateRoute({...route,args:route.arguments},{transport:route.transport},descriptor,{}),
     targets:async()=>({sessions:[{id:'one',title:'Lab',workspace:'/work/lab'}]}),
     validateRoute:()=>{validated++;},...overrides},()=>timestamp);
-  const tools={};let guard;mountChatTools({inject:(_,fn)=>fn({tools:{guard:fn=>{guard=fn;},register:def=>{tools[def.name]=def;}}})},chat);
+  const tools={};let guard;mountChatTools({inject:(_,fn)=>fn({get:key=>key==='agents'?agents:undefined,tools:{guard:fn=>{guard=fn;},register:def=>{tools[def.name]=def;}}})},chat);
   return {chat,tools,guard,validated:()=>validated,expire:()=>{timestamp+=16*60000;}};
 }
 const context=(kind='user',header={})=>({agent:{session:{id:'one',header,snapshotEvents:()=>[{type:'turn/start'},
@@ -97,4 +97,19 @@ test('delegation metadata and mixed sources also block the native management too
   const mixed=context();mixed.agent.session.snapshotEvents=()=>[{type:'turn/start'},...['user','schedule'].map(kind=>({type:'user/message',data:{source:{kind}}}))];
   for(const ex of [child,mixed,context('user',{origin:'subagent'}),context('dsh-mcp-events')])
     for(const name of ['plugin_manager','schedule_create','schedule_edit'])assert.ok(guard({...ex,name}));
+});
+
+test('host policies handle inventory, unrelated single-source automation and independently delegated work',()=>{
+  const parent=context().agent,child=context('user',{origin:'subagent',parentSession:'root'});
+  const {guard}=fixture({},{get:id=>id==='root'?parent:undefined});
+  for(const action of ['list_plugins','list_bundles','list_version_exemptions']){
+    assert.equal(guard({...context('dsh-mcp-events'),name:'plugin_manager',arguments:{action}}),undefined);
+  }
+  for(const name of ['plugin_manager','schedule_create','schedule_edit']){
+    for(const ex of [context('schedule'),context('third-party'),child,{}])assert.equal(guard({...ex,name,arguments:{action:'set_plugin'}}),undefined);
+    assert.ok(guard({...context('dsh-mcp-events'),name,arguments:{action:'set_plugin'}}));
+  }
+  parent.session.snapshotEvents=context('dsh-mcp-events').agent.session.snapshotEvents;
+  assert.ok(guard({...child,name:'plugin_manager',arguments:{action:'set_plugin'}}));
+  assert.equal(guard({...child,name:'other_plugin_tool'}),undefined);
 });

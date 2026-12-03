@@ -30,15 +30,43 @@ function checkArguments(schema,args){
     }
   }
 }
-function interactiveTurn(ex){
-  const session=ex?.agent?.session;
-  if(!session?.header||session.header.origin==='subagent'||(session.header.delegationDepth??0)!==0||
-    (ex.agent.options?.subagentDepth??0)!==0)return null;
+function delegated(agent){
+  const header=agent?.session?.header;
+  return header?.origin==='subagent'||(header?.delegationDepth??0)!==0||(agent?.options?.subagentDepth??0)!==0;
+}
+function turnInput(session){
+  if(!session?.header)return null;
   const events=session.snapshotEvents(),start=events.findLastIndex(e=>e.type==='turn/start'||e.type==='turn/end');
   if(events[start]?.type!=='turn/start')return null;
   const kinds=events.slice(start+1).filter(e=>e.type==='user/message').map(e=>e.data?.source?.kind)
     .filter(kind=>kind!=='runtime-context'&&kind!=='time-context');
-  return kinds.length&&kinds.every(kind=>kind==='user')?(events[start].seq??start):null;
+  return {id:events[start].seq??start,kinds};
+}
+function interactiveTurn(ex){
+  if(delegated(ex?.agent))return null;
+  const turn=turnInput(ex?.agent?.session);
+  return turn?.kinds.length&&turn.kinds.every(kind=>kind==='user')?turn.id:null;
+}
+const inventoryActions=new Set(['list_plugins','list_bundles','list_version_exemptions']);
+function guardManagement(ex,ctx){
+  if(!['plugin_manager','schedule_create','schedule_edit'].includes(ex.name)||!ex.agent)return;
+  if(ex.name==='plugin_manager'&&inventoryActions.has(ex.arguments?.action))return;
+  const turn=turnInput(ex.agent.session);
+  if(!turn?.kinds.length||turn.kinds.some(k=>typeof k!=='string'||!k)||new Set(turn.kinds).size>1||
+    turn.kinds.includes('dsh-mcp-events'))return 'Event or unattributed turns cannot change plugins or schedules.';
+  // DSH labels a delegated prompt as user input. Only release a child to the
+  // host's policy when its loaded ancestry can rule out an Events handoff.
+  const visited=new Set();
+  let agent=ex.agent;
+  while(delegated(agent)){
+    const parentId=agent.session?.header?.parentSession;
+    if(!parentId||visited.has(parentId))return 'Unable to verify the origin of this delegated management call.';
+    visited.add(parentId);
+    agent=ctx.get('agents')?.get(parentId);
+    const inputs=agent?.session?.snapshotEvents().filter(e=>e.type==='user/message');
+    if(!inputs?.length||inputs.some(e=>!e.data?.source?.kind||e.data.source.kind==='dsh-mcp-events'))
+      return 'Event-related or unavailable ancestors cannot authorize changes to plugins or schedules.';
+  }
 }
 const string={type:'string'},integer={type:'integer'};
 const object=(properties,required=[])=>({type:'object',properties,required,additionalProperties:false});
@@ -142,11 +170,7 @@ export function chatService({connections,overview,describe,dryRun,validateRoute,
 
 export function mountChatTools(root,chat){
   root.inject(['tools'],ctx=>{
-    const administrative=new Set(['plugin_manager','schedule_create','schedule_edit']);
-    ctx.tools.guard(ex=>{
-      if(administrative.has(ex.name)&&interactiveTurn(ex)===null)
-        return 'An interactive root user turn is required to manage plugins or schedules.';
-    });
+    ctx.tools.guard(ex=>guardManagement(ex,ctx));
     const str={type:'string'};
     const source={connection:{...str,description:'Configured connection ID; omit when there is just one.'},event:{...str,description:'Exact advertised event name.'}};
     function tool(name,description,properties,call){
