@@ -8,6 +8,24 @@ const read=path=>readFileSync(new URL(path,import.meta.url),'utf8');
 const scenarios=JSON.parse(read('../demo/scenarios.json'));
 const editor=runInNewContext(read('../client/editor.js')+'\n;({routeDraft,presetRoute})',{structuredClone,scenarioPresets:scenarios});
 
+test('a stalled draft lookup leaves subscription polling live and cannot update a closed settings page',async()=>{
+  const timers=new Set(),updates=[],unexpected=[];
+  const poll=runInNewContext(read('../client/manager.js')+'\n;pollSettings',{
+    setTimeout:fn=>{timers.add(fn);return fn;},clearTimeout:fn=>timers.delete(fn),
+  });
+  let resolveDraft,polls=0;
+  const stopDrafts=poll(()=>new Promise(resolve=>{resolveDraft=resolve;}),v=>updates.push(v),e=>unexpected.push(e));
+  const stopRows=poll(()=>++polls,v=>updates.push(v),e=>unexpected.push(e));
+  await new Promise(resolve=>setImmediate(resolve));
+  const [refresh]=timers;
+  timers.delete(refresh);
+  await refresh();
+  assert.deepEqual(updates,[1,2]);
+  stopDrafts();stopRows();resolveDraft('stale');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(updates,[1,2]);assert.deepEqual(unexpected,[]);assert.equal(timers.size,0);
+});
+
 test('receipt headings summarize only stored fields, retain zero and fall back after retention',()=>{
   const summary=runInNewContext(read('../client/history.js')+'\n;receiptSummary');
   const row={key:'0123456789abcdef'};

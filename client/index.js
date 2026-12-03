@@ -726,11 +726,28 @@ function Connections({connections,routes,api,t,save,busy,ready,revision,startSub
     message?h('p',{role:'status'},message):null);
 }
 
+function pollSettings(read,onValue,onError) {
+  let active=true,timer;
+  async function refresh() {
+    try {
+      const value=await read();
+      if(active)onValue(value);
+    } catch(error) {
+      if(active)onError(error);
+    } finally {
+      if(active)timer=setTimeout(refresh,3500);
+    }
+  }
+  refresh();
+  return ()=>{active=false;clearTimeout(timer);};
+}
+
 function Page({form,t,api,navigate}) {
   const [rows,setRows]=useState(null),[picked,pick]=useState(''),[busy,setBusy]=useState(false);
   const [error,fail]=useState(''),[notice,tell]=useState(''),[epoch,refresh]=useState(0);
   const [editors,setEditors]=useState({}),[remove,setRemove]=useState(null);
   const [chatDrafts,setChatDrafts]=useState([]);
+  const [draftsUnavailable,setDraftsUnavailable]=useState(false);
   const historyRef=React.useRef(null);
   const routeRefs=React.useRef(new Map());
   const [preferredConnection,setPreferredConnection]=useState('');
@@ -752,10 +769,12 @@ function Page({form,t,api,navigate}) {
   }
   function closeEditor(key){setEditors(old=>{const next={...old};delete next[key];return next;});}
   useEffect(()=>{
-    let active=true,timer;
-    async function read(){try{if(!api)throw Error(t('offline'));const [list,drafts]=await Promise.all([api.overview(),api.chatDrafts()]);if(active){setRows(list);setChatDrafts(drafts);fail('');}}
-      catch(e){if(active)fail(String(e.message??e));}finally{if(active)timer=setTimeout(read,3500);}}
-    read();return()=>{active=false;clearTimeout(timer);};
+    if(!api){fail(t('offline'));setChatDrafts([]);setDraftsUnavailable(false);return;}
+    const stopRows=pollSettings(()=>api.overview(),list=>{setRows(list);fail('');},e=>fail(String(e.message??e)));
+    const stopDrafts=pollSettings(()=>api.chatDrafts(),drafts=>{
+      setChatDrafts(drafts);setDraftsUnavailable(false);
+    },()=>{setChatDrafts([]);setDraftsUnavailable(true);});
+    return ()=>{stopRows();stopDrafts();};
   },[api,epoch]);
   async function save(key,list,revision){
     const ok=await form.mutate([{op:'set',path:[key],value:list}],revision);
@@ -850,6 +869,7 @@ function Page({form,t,api,navigate}) {
           if(!connection)throw Error(t('staleDraft'));
           openEditor(null,false,connection,route);
         }),!ready||!!editors.new))),
+      draftsUnavailable&&!error?h('p',{className:'muted',role:'status'},t('draftsUnavailable')):null,
       error?h('p',{role:'alert'},error):null,
       !rows&&!error?h('p',{role:'status'},t('working')):rows?.length===0?h('p',{className:'muted'},t(connections.length?'noRoutes':'noSource')):null,
       editors.new?h('div',{ref:newEditorRef},renderEditor('new')):null,
@@ -979,6 +999,7 @@ Object.assign(words,{
   chatDraft:['Conversation draft','对话草案'],reviewDraft:['Review draft','查看草案'],
   reviewChatHint:['Review the source, parameters and retained fields. Saving starts this subscription.','核对来源、接收参数和保留字段，点击「保存订阅」后才开始接收。'],
   chatDraftExpired:['Draft expired. Prepare a new one in chat.','草案已失效，请在对话中重新准备。'],
+  draftsUnavailable:['Conversation drafts are temporarily unavailable.','对话草案暂时无法读取。'],
   historyAction:['History','历史'],allowWrite:['Allow workspace writes','允许写入工作区'],
   'targetShort-existing':['Existing','已有会话'],'targetShort-dedicated':['Dedicated','新建专用'],'targetShort-manual':['Manual ID','手动 ID'],
   noExistingSessions:['No active Sessions listed. Choose Dedicated to create one on first delivery, or enter a Session ID manually.','当前没有可选的活跃会话。可选择「新建专用」在首次投递时创建，或手动填写会话 ID。'],

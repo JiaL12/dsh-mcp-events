@@ -98,11 +98,28 @@ function Connections({connections,routes,api,t,save,busy,ready,revision,startSub
     message?h('p',{role:'status'},message):null);
 }
 
+function pollSettings(read,onValue,onError) {
+  let active=true,timer;
+  async function refresh() {
+    try {
+      const value=await read();
+      if(active)onValue(value);
+    } catch(error) {
+      if(active)onError(error);
+    } finally {
+      if(active)timer=setTimeout(refresh,3500);
+    }
+  }
+  refresh();
+  return ()=>{active=false;clearTimeout(timer);};
+}
+
 function Page({form,t,api,navigate}) {
   const [rows,setRows]=useState(null),[picked,pick]=useState(''),[busy,setBusy]=useState(false);
   const [error,fail]=useState(''),[notice,tell]=useState(''),[epoch,refresh]=useState(0);
   const [editors,setEditors]=useState({}),[remove,setRemove]=useState(null);
   const [chatDrafts,setChatDrafts]=useState([]);
+  const [draftsUnavailable,setDraftsUnavailable]=useState(false);
   const historyRef=React.useRef(null);
   const routeRefs=React.useRef(new Map());
   const [preferredConnection,setPreferredConnection]=useState('');
@@ -124,10 +141,12 @@ function Page({form,t,api,navigate}) {
   }
   function closeEditor(key){setEditors(old=>{const next={...old};delete next[key];return next;});}
   useEffect(()=>{
-    let active=true,timer;
-    async function read(){try{if(!api)throw Error(t('offline'));const [list,drafts]=await Promise.all([api.overview(),api.chatDrafts()]);if(active){setRows(list);setChatDrafts(drafts);fail('');}}
-      catch(e){if(active)fail(String(e.message??e));}finally{if(active)timer=setTimeout(read,3500);}}
-    read();return()=>{active=false;clearTimeout(timer);};
+    if(!api){fail(t('offline'));setChatDrafts([]);setDraftsUnavailable(false);return;}
+    const stopRows=pollSettings(()=>api.overview(),list=>{setRows(list);fail('');},e=>fail(String(e.message??e)));
+    const stopDrafts=pollSettings(()=>api.chatDrafts(),drafts=>{
+      setChatDrafts(drafts);setDraftsUnavailable(false);
+    },()=>{setChatDrafts([]);setDraftsUnavailable(true);});
+    return ()=>{stopRows();stopDrafts();};
   },[api,epoch]);
   async function save(key,list,revision){
     const ok=await form.mutate([{op:'set',path:[key],value:list}],revision);
@@ -222,6 +241,7 @@ function Page({form,t,api,navigate}) {
           if(!connection)throw Error(t('staleDraft'));
           openEditor(null,false,connection,route);
         }),!ready||!!editors.new))),
+      draftsUnavailable&&!error?h('p',{className:'muted',role:'status'},t('draftsUnavailable')):null,
       error?h('p',{role:'alert'},error):null,
       !rows&&!error?h('p',{role:'status'},t('working')):rows?.length===0?h('p',{className:'muted'},t(connections.length?'noRoutes':'noSource')):null,
       editors.new?h('div',{ref:newEditorRef},renderEditor('new')):null,
